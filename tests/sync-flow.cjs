@@ -55,7 +55,7 @@ const assert=require('node:assert/strict');
   await click('back');await click('connect');await click('otaCheck');
   await page.getByText('发现新版本 9.0.0').waitFor();
   assert.equal(await page.locator('#updates img').count(),0);
-  await click('otaDownload');await click('otaInstall');await page.getByText(/授权随行安装/).waitFor();
+  await click('otaDownload');await click('otaInstall');await page.getByText(/授权 Orbit 安装/).waitFor();
   await click('clearCache');await page.getByText(/对话缓存已清除/).waitFor();assert.equal(disk.size,0);
   assert.deepEqual(errors,[]);console.log('Cold offline display, delta, DOM reuse, recovery, drafts, OTA UI and clearing passed');
  }finally{blocked=false;await browser.close()}

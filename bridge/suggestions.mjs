@@ -38,9 +38,9 @@ export async function suggestionPage(req,res,route,tasks,paired){
   const finish=(status,heading,body='')=>{
     res.writeHead(status,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
       'Referrer-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"});
-    res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>随行 · 下一轮建议</title>
+    res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Orbit · 下一轮建议</title>
       <style>body{margin:9vh auto;padding:20px;max-width:560px;color:#222;font:16px/1.65 system-ui}h1{font-size:24px}p{color:#666}select,textarea,button{box-sizing:border-box;width:100%;font:inherit;border:1px solid #ddd;border-radius:14px;padding:12px;margin:6px 0 20px}button{background:#191c22;color:white;cursor:pointer}a{color:#315ac2;margin-right:18px}</style>
-      <h1>${escape(heading)}</h1>${body}<a href="${route}">返回随行管理</a></html>`);
+      <h1>${escape(heading)}</h1>${body}<a href="${route}">返回 Orbit 管理</a></html>`);
   };
   try{
     if(!paired())return finish(403,'请先配对手机');

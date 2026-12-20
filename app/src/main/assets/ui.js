@@ -44,7 +44,7 @@ window.receive=(id,encoded)=>{
   clearTimeout(job.deadline);
   try{
     const msg=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded),x=>x.charCodeAt(0))));
-    if(msg.error)job.reject(Object.assign(Error(msg.error),{revoked:msg.revoked}));else job.resolve(msg);
+    if(msg.error)job.reject(Object.assign(Error(msg.error),{revoked:msg.revoked,blocked:msg.blocked}));else job.resolve(msg);
   }catch{job.reject(Error('响应解析失败'));}
 };
 const labels={input:'等待回复',approval:'待审批',running:'执行中',recent:'最近活跃',failed:'失败',done:'已完成',stopped:'已停止',unknown:'状态未知'};
@@ -242,58 +242,110 @@ const modelDrafts=new Map();
 const levelNames={none:'关闭',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高',ultra:'超强',persistent:'持续'};
 const levelName=key=>levelNames[key]||key||'默认';
 const sendMode=()=>modal==='compose'?mode:preferred();
+let picker=null;
 function inference(){
   const d=current()?.detail,list=data.models||[],revision=d?.revision||'';
-  const editable=['new','continue'].includes(sendMode());
+  const action=sendMode();
+  const editable=action==='new'||action==='continue'||(action==='queue'&&d?.queueModel===true);
   const draft=modelDrafts.get(selected);
-  const pick=editable&&draft?.revision===revision?draft:null;
-  const base=d?.model?list.find(m=>m.id===d.model):list.find(m=>m.preferred);
+  const pick=draft?.revision===revision?draft:null;
+  const base=d?.model?list.find(m=>m.id===d.model):list.find(m=>m.preferred)||list[0];
   const model=pick?list.find(m=>m.id===pick.model):base;
   const effort=pick?pick.effort:(d?.effort||'');
   const invalid=!!pick&&(!model||!!effort&&!model.efforts.includes(effort));
-  return {d,list,editable,revision,pick,base,model,effort,invalid};
+  return {d,list,editable,revision,pick,base,model,effort,invalid,action};
 }
 function renderPrefs(){
   const row=$('#preferences');if(!row)return;
-  const {d,list,editable,model,effort,base,pick,invalid}=inference(),action=sendMode();
-  const name=pick?(model?.name||'重新选择'):(d?.model?(base?.name||d.model):'跟随电脑');
-  const button=selected&&modal!=='compose'?(action?`<button data-act="chooseMode" aria-label="选择发送方式">${modeNames[action]} ${icon('down',13)}</button>`:d?'<small>当前仅可查看</small>':''):'';
-  let controls='';
-  if(editable&&list.length){
-    const option=(v,title,active)=>`<option value="${esc(v)}" ${active?'selected':''}>${esc(title)}</option>`;
-    const inherit=d?.model?'沿用任务 · '+(base?.name||d.model):'跟随电脑设置';
-    const levels=model?.efforts||[];
-    const label=pick?levelName(effort):d?.effort?levelName(d.effort):'默认';
-    const modelRows=option('',inherit,!pick)+list.map(m=>option(m.id,m.name+(m.images?'':' · 仅文字'),pick?.model===m.id)).join('');
-    const levelRows=(pick?'':option('','沿用设置'+(d?.effort?' · '+levelName(d.effort):''),true))+
-      levels.map(k=>option(k,levelName(k)+' · '+k+(model.standard===k?'（推荐）':''),!!pick&&effort===k)).join('');
-    controls=`<label class="pickModel ${invalid?'invalid':''}"><span>${esc(name)}</span>${icon('down',13)}<select id="modelSelect" aria-label="选择模型">${modelRows}</select></label>`+
-      (levels.length?`<label class="pickEffort"><span>思考 · ${esc(label)}</span>${icon('down',13)}<select id="effortSelect" aria-label="选择思考强度">${levelRows}</select></label>`:'');
-  }else if(d?.model){
-    controls=`<small class="ellipsis">${esc(name)} · ${esc(levelName(d.effort))}${editable?'':' · 沿用'}</small>`;
-  }else if(editable&&Array.isArray(data.models)&&online)controls='<small>模型列表暂不可用 · 跟随电脑</small>';
-  const html=controls+button;
+  const {d,list,editable,model,effort,base,pick,invalid,action}=inference();
+  const name=pick?(model?.name||'重新选择'):(d?.model?(base?.name||d.model):'模型 · 默认');
+  const method=selected&&modal!=='compose'?(action?`<button data-act="chooseMode" aria-label="选择发送方式">${modeNames[action]} ${icon('down',13)}</button>`:d?'<small>当前仅可查看</small>':''):'';
+  const control=(key,act,aria,text,val)=>`<button type="button" id="${key}" data-act="${act}" value="${esc(val||'')}" aria-label="${aria}，${esc(text)}" aria-haspopup="dialog" class="${invalid?'invalid':pick?'chosen':''}"><span>${esc(text)}</span>${icon('down',14)}</button>`;
+  const available=!!action&&list.length;
+  const controls=available?control('modelSelect','models','选择模型',name,pick?.model)+
+    (model?.efforts?.length?control('effortSelect','levels','思考强度','思考 · '+levelName(effort),pick?.effort):''):
+    action&&online&&Array.isArray(data.models)?'<button data-act="reloadModels">重新获取模型</button>':'';
+  let notice='';
+  if(pick){
+    if(!editable)notice='已预选，等待接续。当前轮次不会切换。';
+    else if(action==='queue')notice='新模型从队列的下一轮开始使用。';
+    else notice='发送后使用所选模型和思考强度。';
+  }
+  const html=controls+method;
   if(row._html!==html){row.innerHTML=html;row._html=html}
   row.hidden=!html;
+  $('#modelNote').textContent=notice;
+  $('#modelNote').hidden=!notice;
 }
-document.addEventListener('change',e=>{
-  const control=e.target;
-  if(!['modelSelect','effortSelect'].includes(control.id))return;
-  const {list,model,revision,editable}=inference();
-  if(!editable||sending||mediaBusy){renderPrefs();return}
-  if(control.id==='modelSelect'){
-    const next=list.find(m=>m.id===control.value);
-    if(next)modelDrafts.set(selected,{revision,model:next.id,effort:next.standard||next.efforts[0]||''});
-    else modelDrafts.delete(selected);
-  }else if(model&&model.efforts.includes(control.value)){
-    modelDrafts.set(selected,{revision,model:model.id,effort:control.value});
+function closePicker(){
+  $('#modelLayer')?.remove();
+  picker=null;
+  if(!modal)document.body.classList.remove('locked');
+}
+function pickerSheet(title,content){
+  const layer=document.createElement('div');layer.id='modelLayer';layer.className='shade';
+  layer.innerHTML=`<section role="dialog" aria-modal="true" aria-labelledby="modelTitle" class="sheet modelSheet">
+    <div class="grip"></div><header><h2 id="modelTitle">${esc(title)}</h2>${btn('dismissPicker','close','关闭选择器')}</header>${content}</section>`;
+  document.body.appendChild(layer);document.body.classList.add('locked');
+  const option=layer.querySelector('[aria-pressed="true"]');
+  if(option)option.scrollIntoView({block:'nearest'});
+}
+function openPicker(kind){
+  if(picker||!$('#message'))return;
+  hideMenu();$('#message').blur();
+  const {d,list,model,effort,base,pick,revision,action}=inference();
+  if(!list.length)return toast('暂时没有可用的模型');
+  picker={id:selected,revision,kind};
+  const choice=(val,title,sub,active)=>`<button data-act="choosePref" data-id="${esc(val)}" aria-pressed="${!!active}"><span class="grow">${esc(title)}${sub?`<small>${esc(sub)}</small>`:''}</span>${active?icon('check',20):''}</button>`;
+  let hint,items;
+  if(kind==='models'){
+    items=choice('',selected?'沿用任务设置':'跟随电脑',d?.model||'',!pick)+
+      list.map(m=>choice(m.id,m.name,[m.preferred?'默认模型':'',m.images===false?'仅文字':''].filter(Boolean).join(' · '),pick?.model===m.id)).join('');
+  }else{
+    items=model.efforts.map(k=>choice(k,levelName(k),k+(k===model.standard?' · 推荐':''),k===(effort||model.standard))).join('');
+  }
+  if(action==='new')hint='选择只影响这次新建的对话。';
+  else if(d?.actions.includes('continue'))hint='选好后将用「接续执行」启动下一轮，点发送才会执行。';
+  else if(d?.queueModel)hint='选择后改为排队发送。当前轮继续使用原模型，新设置从下一轮生效。';
+  else hint='当前任务由电脑管理或已有排队消息。可先选好下一轮设置，等待接续后发送。';
+  if(kind==='levels')hint=model.name+' · '+hint;
+  pickerSheet(kind==='models'?'选择模型':'思考强度',`<div class="pickerHint">${esc(hint)}</div><div class="prefList">${items}</div>`);
+}
+function setMode(next){
+  if(modal!=='compose'){pickedMode=next;return}
+  mode=next;
+  document.querySelectorAll('.modes button').forEach(el=>el.classList.toggle('active',el.dataset.id===mode));
+  $('#help').textContent=modes[mode];
+}
+function choosePref(value){
+  const {d,list,model,revision}=inference(),state=picker;
+  closePicker();
+  if(!state||state.id!==selected||state.revision!==revision)return toast('轮次已变化，请重新选择');
+  if(state.kind==='models'&&!value)modelDrafts.delete(selected);
+  else{
+    const m=state.kind==='levels'?model:list.find(r=>r.id===value);
+    if(!m||state.kind==='levels'&&!m.efforts.includes(value))return toast('模型已变化，请重新选择');
+    modelDrafts.set(selected,{revision,model:m.id,effort:state.kind==='levels'?value:m.standard||m.efforts[0]||''});
+    if(d?.actions.includes('continue'))setMode('continue');
+    else if(d?.queueModel)setMode('queue');
   }
   renderPrefs();growInput();
-  if(modelDrafts.has(selected))toast('发送后用于本轮和后续对话');
-});
+}
+function pendingChoice(locked=false){
+  const {d,revision,model,effort}=inference();
+  if(!model||picker)return;
+  picker={id:selected,revision,kind:'pending'};
+  const reason=locked?'电脑仍在使用这段对话，暂时无法接续。':'当前轮次或已有队列不能切换模型。';
+  const branch=d?.branchModel?`<p class="help">分支从${d.status==='done'?'已完成的这一轮':'本轮之前'}开始，保留此前的对话。两个任务共用工作目录，修改文件可能互相影响。</p>
+    <button class="primary" data-act="sendBranch">新建分支并发送</button>`:'';
+  pickerSheet('已保留草稿',`<p class="intro">${reason}还没有发送。已预选 ${esc(model.name)} · ${esc(levelName(effort))}。</p>${branch}
+    <button class="plain" data-act="dismissPicker">保留选择，稍后接续</button>
+    <button class="plain muted" data-act="discardPref">恢复原设置并返回编辑</button>`);
+}
 function inputBar(){
   return `<div class="composer">
     <div id="preferences" hidden></div>
+    <div id="modelNote" hidden></div>
     <div id="addMenu" hidden>${[['camera','camera','拍照'],['gallery','photo','选择图片'],['clipboard','note','粘贴图片']].map(([a,i,l])=>`<button data-act="${a}">${icon(i,20)}${l}</button>`).join('')}</div>
     <div class="inputbox">
       <div id="pictures"></div>
@@ -316,7 +368,7 @@ function growInput(){
   field.style.overflowY=field.scrollHeight>126?'auto':'hidden';
   $('#submit').disabled=sending||mediaBusy||!hasDraft()||(!online&&!demo)||(!preferred()&&modal!=='compose')||(!selected&&!!projectId&&!chosen());
   field.readOnly=sending||recording;
-  for(const sel of document.querySelectorAll('#preferences select'))sel.disabled=sending||mediaBusy;
+  for(const sel of document.querySelectorAll('#preferences button'))sel.disabled=sending||mediaBusy;
   for(const el of document.querySelectorAll('#typing [data-act="attach"],#typing [data-act="voice"]'))el.disabled=sending||mediaBusy;
   $('#submit').setAttribute('aria-label',sending?'正在发送':'发送');
   refreshSuggestion();
@@ -425,7 +477,7 @@ function renderChat(){
     drawPics();
   }
   $('#chatHead').innerHTML=t?`${btn('back','back','返回')}<div class="grow"><h2 class="ellipsis">${esc(t.title)}</h2><div class="sub ellipsis">${esc(t.project)} · ${labels[t.status]}</div></div>${btn('progress','tasks','查看任务进度')}${btn('new','edit','新对话')}`:
-    `<div class="row"><h2>随行</h2>${demoPill()}</div>${btn('new','edit','新对话')}`;
+    `<div class="row"><h2 class="wordmark"><img src="orbit.svg" width="30" height="30" alt="">Orbit</h2>${demoPill()}</div>${btn('new','edit','新对话')}`;
   $('#chatWarning').innerHTML=warn();
   $('#nav').innerHTML=t?'':nav();
   const stream=$('#chatStream'),nearEnd=stream.scrollTop+stream.clientHeight>=stream.scrollHeight-78;
@@ -553,7 +605,7 @@ async function updateAction(action){
   try{
     const result=await call(action,{version:updateInfo?.version||''});
     if(action==='otaInstall'){
-      updateMessage=result.permission?'授权随行安装应用后，返回这里再点一次安装。':'请在 Android 安装器中确认。';
+      updateMessage=result.permission?'授权 Orbit 安装应用后，返回这里再点一次安装。':'请在 Android 安装器中确认。';
     }else{
       updateInfo=result;
       if(!result.newer)updateMessage='当前已是最新版本';
@@ -563,7 +615,7 @@ async function updateAction(action){
   finally{updateStep='';paintUpdate()}
 }
 function connection(){
-  return `<header>${brand()}<span class="sub">随行 0.7.0</span></header><h1 class="title">连接电脑</h1>
+  return `<header>${brand()}<span class="sub">Orbit 0.8.0</span></header><h1 class="title">连接电脑</h1>
 
     <section class="panel"><div class="row"><span class="glyph code">${icon('pc',24)}</span><div><h3>${demo?'连接桌面 Codex':esc(data.host||'已配对的电脑')}</h3>
     <span class="sub">${demo?'当前展示的是演示任务':online?routeName()+' · '+(data.shared?'共享服务':'独立连接')+' · '+clock(lastSync)+' 同步':'暂时离线 · 保留上次画面'}</span></div></div>
@@ -679,7 +731,7 @@ function view(r){
 function compose(){
   modal='compose';sheetRevision=current().detail.revision;
   const d=current().detail;
-  mode=modelDrafts.has(selected)&&d.actions.includes('continue')?'continue':d.actions.includes('steer')?'steer':d.actions[0];
+  mode=d.actions.includes('continue')?'continue':modelDrafts.has(selected)&&d.queueModel?'queue':d.actions.includes('steer')?'steer':d.actions[0];
   sheet('发送指引',`<div class="sub">${esc(current().title)}</div><div class="filters modes">${d.actions.map(a=>`<button data-act="mode" data-id="${a}" class="${a===mode?'active':''}">${modeNames[a]}</button>`).join('')}</div>
   <p class="help" id="help">${modes[mode]}</p>
   ${inputBar()}
@@ -735,7 +787,7 @@ function refreshBubbles(stream,html,init,nearEnd){
   if(anchor?.isConnected)stream.scrollTop+=anchor.getBoundingClientRect().top-offset;
 }
 let refreshAgain=false;
-const blockingSheet=()=>modal&&(modal!=='compose'||$('#message')?.value||pictures().length);
+const blockingSheet=()=>!!picker||modal&&(modal!=='compose'||(!modelDrafts.has(selected)&&($('#message')?.value||pictures().length)));
 async function sync(force=false){
   if(demo){if(force)toast('当前是演示任务，请在「连接」配对电脑');return;}
   if(loading||paused||blockingSheet()||sending||mediaBusy){
@@ -783,6 +835,14 @@ async function sync(force=false){
       }
       if(selected&&current()?.waitingUntil>Date.now()&&!next.tasks.some(t=>t.id===selected)){next.tasks.unshift(current());next.version='';}
       data=next;
+      const preselected=modelDrafts.get(id);
+      if(preselected&&preselected.revision===next.detail?.revision&&next.detail.actions.includes('continue')&&sendMode()==='queue'){
+        if(modal==='compose'&&!$('.modes [data-id="continue"]')){
+          const extra=document.createElement('button');extra.dataset.act='mode';extra.dataset.id='continue';
+          extra.textContent=modeNames.continue;$('.modes').appendChild(extra);
+        }
+        setMode('continue');
+      }
       if(modal==='compose'&&(next.detail?.revision!==sheetRevision||!next.detail?.actions?.includes(mode))){
         closeSheet();toast('任务状态已变，请重新选择发送方式');
       }
@@ -798,7 +858,7 @@ async function sync(force=false){
     if(force)toast('已同步 '+data.tasks.length+' 个任务');
   }catch(err){if(epoch===token){
     online=false;problem=err.message;
-    if(err.revoked){resetFrames();if(modal==='compose')closeSheet();offlineIndex=false;selected='';lastSync=0;data={tasks:[]};drafts.clear();modelDrafts.clear();accepted.clear();localIntents.clear();consumed.clear();attachments.clear();recentPhotos.clear();lastSubmit=null}
+    if(err.revoked){closePicker();resetFrames();if(modal==='compose')closeSheet();offlineIndex=false;selected='';lastSync=0;data={tasks:[]};drafts.clear();modelDrafts.clear();accepted.clear();localIntents.clear();consumed.clear();attachments.clear();recentPhotos.clear();lastSubmit=null}
   }}
   finally{
     loading=false;
@@ -828,7 +888,7 @@ function uuid(){
     return (c==='x'?b:(b&3)|8).toString(16);
   });
 }
-async function submit(){
+async function submit(branch=false){
   if(sending||mediaBusy)return;
   const text=$('#message').value.trim(),images=pictures(),t=current(),d=t?.detail;
   const action=sendMode();
@@ -840,12 +900,14 @@ async function submit(){
   if(!text&&!images.length)return toast('请输入消息或添加图片');
   const {pick,model,invalid,revision,editable}=inference();
   const draft=modelDrafts.get(selected);
-  if(draft&&(draft.revision!==revision||!editable)){
+  if(draft&&draft.revision!==revision){
     modelDrafts.delete(selected);renderPrefs();return toast('发送方式或轮次已变，请核对模型设置后再发送');
   }
   if(invalid)return toast('模型或强度已变化，请重新选择');
+  if(branch&&(!pick||!d?.branchModel))return toast('任务已变化，请刷新后再确认');
+  if(pick&&!editable&&!branch)return pendingChoice();
   if(pick&&images.length&&!model.images)return toast('该模型不支持图片，请切换模型');
-  const body={id:selected,mode:action,text,images,revision,projectId:selected?'':projectId};
+  const body={id:selected,mode:branch?'branch':action,text,images,revision,projectId:selected?'':projectId};
   if(pick){body.model=pick.model;if(pick.effort)body.effort=pick.effort}
   const key=JSON.stringify(body);
   const nonce=lastSubmit?.key===key?lastSubmit.nonce:uuid();
@@ -862,14 +924,14 @@ async function submit(){
         d.timeline.unshift({type:'user',text:display,time:t.updated});d.actions=['steer','queue'];
       }
     }else reply=await call('send',{...body,nonce});
-    if(!selected&&!reply.id)throw Error('未确认新任务，请在任务列表检查');
+    if((!selected||branch)&&!reply.id)throw Error('未确认新任务，请在任务列表检查');
     images.forEach((src,i)=>retainPhoto(nonce+':'+i,src));
     accepted.delete(selected);
     modelDrafts.delete(selected);
-    if(d)consumed.add(hintKey(d));
+    if(d&&!branch)consumed.add(hintKey(d));
     lastSubmit=null;drafts.delete(selected);attachments.delete(selected);
-    if(!selected){
-      const row={id:reply.id,title:text.slice(0,60)||'图片对话',projectId,project:chosen()?.name||'未归入项目',updated:Math.floor(Date.now()/1000),status:'running',summary:display.slice(0,90),pendingText:display};
+    if(!selected||branch){
+      const row={id:reply.id,title:reply.title||text.slice(0,60)||'图片对话',projectId:branch?t.projectId:projectId,project:branch?t.project:chosen()?.name||'未归入项目',updated:Math.floor(Date.now()/1000),status:'running',summary:display.slice(0,90),pendingText:display};
       row.waitingUntil=Date.now()+12000;
       if(demo)row.detail={revision:reply.id,actions:['steer','queue'],timeline:[{type:'user',text:display}],results:[],queue:[]};
       data.tasks.unshift(row);selected=reply.id;projectId='';chatSource='';
@@ -877,15 +939,20 @@ async function submit(){
       $('#message').value='';
       if(page==='chat')drawPics();
     }
-    if(demo||action==='queue'||page!=='chat')toast(reply.message);
+    if(branch){page='chat';returnToChat=false}
+    if(demo||branch||action==='queue'||page!=='chat')toast(reply.message);
     tab='ideas';pinnedTab=true;pickedMode='';
     sending=false;closeSheet();render();window.scrollTo(0,0);
     const stream=$('#chatStream');if(stream)stream.scrollTop=stream.scrollHeight;
     if(!demo)await sync();
-  }catch(e){toast(e.message)}
+  }catch(e){
+    if(e.blocked&&pick&&d?.branchModel)pendingChoice(true);
+    else toast(e.message);
+  }
   finally{sending=false;growInput();plan()}
 }
 window.backOrbit=()=>{
+  if(picker){closePicker();return true}
   if($('#zoom')){$('#zoom').remove();return true}
   if(recording){call('voiceCancel').catch(()=>{});return true}
   if(sending||mediaBusy)return true;
@@ -917,6 +984,18 @@ document.addEventListener('paste',e=>{
 document.addEventListener('click',e=>{
   if(!e.target.closest('#addMenu,[data-act="attach"]'))hideMenu();
   if(mediaBusy&&!e.target.closest('[data-act="voiceCancel"],[data-act="voiceStop"]'))return;
+  if(picker){
+    if(e.target.id==='modelLayer')return closePicker();
+    const b=e.target.closest('#modelLayer button');
+    if(!b)return;
+    if(b.dataset.act==='choosePref')return choosePref(b.dataset.id);
+    const state=picker;
+    closePicker();
+    if(state.id!==selected||state.revision!==inference().revision)return;
+    if(b.dataset.act==='discardPref'){modelDrafts.delete(selected);renderPrefs();growInput()}
+    if(b.dataset.act==='sendBranch'&&state.kind==='pending')return submit(true);
+    return;
+  }
   if(e.target.classList.contains('shade'))return closeSheet();
   const b=e.target.closest('button');if(!b||b.disabled||sending||connecting)return;
   const {act,id}=b.dataset;
@@ -936,11 +1015,15 @@ document.addEventListener('click',e=>{
       modal='projects';
       return sheet('选择项目',`<div class="projectPicker">${[{id:'',name:'独立对话'},...projects()].map(p=>`<button data-act="project" data-id="${esc(p.id)}">${icon(p.id?'folder':'chat',19)}<span class="grow">${esc(p.name)}</span>${projectId===p.id?icon('check',19):''}</button>`).join('')}</div><p class="help">独立对话会使用新的工作目录。选中项目后，Codex 可以在项目主目录中工作。</p>`);
     case 'project':projectId=id;closeSheet();render();$('#message').focus();return;
+    case 'models':case 'levels':return openPicker(act);
+    case 'reloadModels':
+      if(modal==='compose')closeSheet();
+      return sync(true);
     case 'chooseMode':
       modal='method';
       return sheet('发送方式',`<div class="projectPicker">${current().detail.actions.map(a=>`<button data-act="changeSend" data-id="${a}"><span class="grow">${modeNames[a]}<small>${modes[a]}</small></span>${preferred()===a?icon('check',18):''}</button>`).join('')}</div>`);
     case 'changeSend':
-      if(id!=='continue'&&modelDrafts.delete(selected))toast('排队和即时指引沿用原任务设置');
+      if(id!=='continue'&&!(id==='queue'&&current()?.detail?.queueModel)&&modelDrafts.delete(selected))toast('已改为沿用任务设置');
       pickedMode=id;closeSheet();render();return;
     case 'attach':$('#addMenu').hidden=!$('#addMenu').hidden;b.setAttribute('aria-expanded',!$('#addMenu').hidden);return;
     case 'camera':case 'gallery':case 'clipboard':case 'voice':return media(act);
@@ -998,8 +1081,8 @@ document.addEventListener('click',e=>{
       closeSheet();render();toast('已更新手机上的核对标记');return;
     case 'compose':return compose();
     case 'mode':
-      if(id!=='continue'&&modelDrafts.delete(selected))toast('排队和即时指引沿用原任务设置');
-      mode=id;renderPrefs();document.querySelectorAll('.modes button').forEach(el=>el.classList.toggle('active',el===b));$('#help').textContent=modes[mode];return;
+      if(id!=='continue'&&!(id==='queue'&&current()?.detail?.queueModel)&&modelDrafts.delete(selected))toast('已改为沿用任务设置');
+      setMode(id);renderPrefs();return;
     case 'quick':$('#message').value=($('#message').value+id).slice(0,12000);drafts.set(selected,$('#message').value);growInput();return;
     case 'send':return submit();
     case 'close':return closeSheet();

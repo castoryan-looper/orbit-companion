@@ -107,7 +107,7 @@ export function phoneServer(tasks,dir,pfx,tail=null){
       if(!equal(hash(auth.slice(7)),device))throw new Fault('已解除配对',401);
       answer(200,result);
     } catch(e){
-      if(e instanceof Fault)answer(e.status,{error:e.message});
+      if(e instanceof Fault)answer(e.status,{error:e.message,...(e.blocked?{blocked:true}:{})});
       else answer(502,{error:'读取 Codex 失败，请检查电脑端服务和版本'});
     } finally {if(counted)active--;}
   };
@@ -187,7 +187,7 @@ async function main(){
           console.log(JSON.stringify({ip:previous.ip,...status}));
         }else{
           spawn('explorer.exe',[url],{windowsHide:true,stdio:'ignore'}).unref();
-          console.log('随行服务已经在运行，已打开本机管理页。');
+          console.log(' Orbit 服务已经在运行，已打开本机管理页。');
         }
         return;
       }
@@ -195,7 +195,7 @@ async function main(){
         lastIp=previous.ip;
     }
   }
-  if(management){console.log('随行服务未启动。');return;}
+  if(management){console.log(' Orbit 服务未启动。');return;}
   const tailFile=join(dir,'tailscale.json');
   const tail=existsSync(tailFile)?JSON.parse(readFileSync(tailFile,'utf8')):null;
   const hereNow=addr=>Object.values(networkInterfaces()).flat().some(row=>row.family==='IPv4'&&row.address===addr&&!row.internal);
@@ -269,7 +269,7 @@ async function main(){
     }
     if(req.url===route+'/stop'){
       if(req.method!=='POST'){res.writeHead(405);res.end();return;}
-      res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'});res.end('已停止随行服务，可关闭此页面。');
+      res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'});res.end('已停止 Orbit 服务，可关闭此页面。');
       setTimeout(()=>{rpc.close();process.exit(0)},250);return;
     }
     if(req.url===route+'/suggest'){
@@ -280,20 +280,20 @@ async function main(){
     if(req.method==='POST'){security.forget();pairingGeneration++;delta.clear();tasks.invalidate();tasks.suggestions.clear();lastSync=0;lastTailSync=0;lastRoute='';taskCount=0;res.writeHead(303,{Location:route});res.end();return;}
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"});
     const code=security.paired?'':'orbit1|'+ip+'|48731|'+pin+'|'+security.issue();
-    res.end(`<!doctype html><html lang="zh"><meta charset="UTF-8"><title>随行 · 连接电脑</title>
+    res.end(`<!doctype html><html lang="zh"><meta charset="UTF-8"><title>Orbit · 连接电脑</title>
     <style>body{background:#ecf1ed;color:#173931;font:16px/1.65 "Microsoft YaHei",sans-serif;text-align:center}main{width:430px;margin:6vh auto;padding:36px 40px;border:1px solid #dde6df;background:white;border-radius:28px}b{color:#147457;letter-spacing:3px}h1{margin:8px 0;font-size:25px}p{color:#506962}small{color:#57716a}button{cursor:pointer;background:#124a3c;color:white;border:none;border-radius:22px;font:inherit;padding:10px 28px}input{width:95%;padding:10px;background:#f6f8f7;border:1px solid #dae2de;border-radius:8px}</style>
-    <main><b>◎ 随行 &nbsp; ORBIT</b>
+    <main><b>Orbit</b>
     ${security.paired?'<h1>已绑定一台手机</h1><p>手机可查看授权范围内的未归档任务和变更，<br>并提交指引。解除配对会使原凭据失效。</p><form method="post"><button>解除配对并生成新码</button></form>':
-    '<h1>用随行 App 扫码连接</h1><p>打开「连接」→「扫描电脑配对码」</p>'+qrSvg(code)+'<p>3 分钟内有效，仅限一台手机。<br>配对将授权查看当前账号未归档的交互任务、变更和发送指引。<br>只在自己的手机上扫码，请勿分享。</p><details><summary>无法扫码？复制配对串</summary><input readonly value="'+code+'"></details>'}
+    '<h1>用 Orbit App 扫码连接</h1><p>打开「连接」→「扫描电脑配对码」</p>'+qrSvg(code)+'<p>3 分钟内有效，仅限一台手机。<br>配对将授权查看当前账号未归档的交互任务、变更和发送指引。<br>只在自己的手机上扫码，请勿分享。</p><details><summary>无法扫码？复制配对串</summary><input readonly value="'+code+'"></details>'}
     <p><small>${ip} · ${rpc.proxy?'共享服务':'独立连接'} · ${lastSync?'最近同步 '+new Date(lastSync).toLocaleTimeString()+' · '+taskCount+' 个任务':'等待手机同步'}<br>${tail?'Tailscale '+tail.host:''} ${lastRoute?' · 当前连接 '+lastRoute:''}<br>范围 · ${desktopScope(dir)?'本机桌面，含不同账号的未归档任务':'当前账号'}</small></p>
     ${security.paired?`<p><a href="${route}/suggest">把桌面建议带到手机</a></p>`:''}
-    <a href="${route}">刷新配对状态</a><form method="post" action="${route}/stop"><p><button>停止随行服务</button></p></form></main></html>`);
+    <a href="${route}">刷新配对状态</a><form method="post" action="${route}/stop"><p><button>停止 Orbit 服务</button></p></form></main></html>`);
   });
   await listen(local,0,'127.0.0.1');
   const url='http://127.0.0.1:'+local.address().port+route;
   writeFileSync(controlFile,JSON.stringify({pid:process.pid,ip,url}));
   if(process.argv.includes('--background')){
-    console.log('随行服务已启动。');
+    console.log(' Orbit 服务已启动。');
   }else{
     console.log('只在这台电脑打开配对页（不要分享此链接）\n'+url+'\n关闭窗口将停止同步。');
     spawn('explorer.exe',[url],{windowsHide:true,stdio:'ignore'}).unref();

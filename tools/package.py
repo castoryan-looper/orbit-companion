@@ -8,6 +8,7 @@ dist=root/'dist'
 dist.mkdir(exist_ok=True)
 assets=root/'app/src/main/assets'
 html=(assets/'index.html').read_text('utf-8')
+mark=base64.b64encode((assets/'orbit.svg').read_bytes()).decode()
 css=(assets/'ui.css').read_text('utf-8')
 svg=base64.b64encode((assets/'art.svg').read_bytes()).decode()
 css=css.replace('art.svg','data:image/svg+xml;base64,'+svg)
@@ -16,6 +17,7 @@ html=html.replace('<link rel="stylesheet" href="ui.css">','<style>'+css+'</style
 hashes=[]
 for f in ('demo.js','sync.js','ui.js'):
     js=(assets/f).read_text('utf-8')
+    js=js.replace('src="orbit.svg"','src="data:image/svg+xml;base64,'+mark+'"')
     hashes.append("'sha256-"+base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()+"'")
     html=html.replace('<script src="'+f+'"></script>','<script>'+js+'</script>')
 html=html.replace("script-src 'self'","script-src "+' '.join(hashes))

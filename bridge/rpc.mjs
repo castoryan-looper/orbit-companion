@@ -58,7 +58,7 @@ export class Rpc {
       else r.resolve(msg.result);
     });
     try {
-      const init=await this.call('initialize',{clientInfo:{name:'orbit_companion',title:'Orbit',version:'0.7.0'},capabilities:{experimentalApi:true}},proxy?3500:15000);
+      const init=await this.call('initialize',{clientInfo:{name:'orbit_companion',title:'Orbit',version:'0.8.0'},capabilities:{experimentalApi:true}},proxy?3500:15000);
       child.stdin.write(JSON.stringify({method:'initialized',params:{}})+'\n');
       this.proxy=proxy;
       return init;

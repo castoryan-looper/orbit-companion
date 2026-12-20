@@ -162,7 +162,7 @@ final class Transport {
         switch(action) {
             case "pair":
                 String code=args.optString("code").trim();
-                if(!validCode(code)) return new JSONObject().put("error","配对串格式不对，请扫描随行电脑端显示的二维码");
+                if(!validCode(code)) return new JSONObject().put("error","配对串格式不对，请扫描 Orbit 电脑端显示的二维码");
                 String[] parts=code.split("\\|");
                 JSONObject cfg=new JSONObject().put("ip",parts[1]).put("pin",parts[3]).put("key",parts[4]);
                 JSONObject reply=post(cfg,"pair",new JSONObject());

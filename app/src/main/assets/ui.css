@@ -114,7 +114,9 @@ input{background:white}textarea:focus,input:focus{border-color:#2b56c5}
 .chatPage:has(.landing){padding-bottom:calc(67px + env(safe-area-inset-bottom))}
 #chatHead{min-height:64px;flex:none;margin-right:-10px;gap:2px}
 #chatHead>.round:first-child{margin-left:-12px;margin-right:4px}
-#chatHead .row h2{font-size:22px;letter-spacing:-.5px}
+#chatHead .row h2{font-size:23px;letter-spacing:-.8px}
+.wordmark{display:flex;align-items:center;gap:8px;padding-right:4px;font-weight:700}
+.wordmark img{display:block}
 #chatHead .row{gap:6px}
 #suggestion{width:100%;padding:8px 10px 9px 12px;gap:9px;color:var(--secondary);border-radius:21px 21px 5px 5px;min-height:47px;font-size:14px;line-height:1.45}
 #suggestion small,#suggestion kbd{font-family:inherit;font-size:12px;color:#696f79;flex:none}
@@ -154,17 +156,26 @@ input{background:white}textarea:focus,input:focus{border-color:#2b56c5}
 .progressLine span{flex:1;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 .progressLine svg{margin-top:3px}
 .chatDock{padding:4px 0 max(15px,env(safe-area-inset-bottom));margin:0 -6px;flex:none}
-#preferences{display:flex;align-items:center;gap:12px;min-height:40px;padding:0 8px;color:var(--secondary);font-size:13px}
-#preferences label,#preferences button{display:flex;align-items:center;justify-content:center;gap:3px;position:relative;min-height:40px;cursor:pointer}
-#preferences label:focus-within{outline:1px solid #bdc3ce;outline-offset:2px;border-radius:8px}
-#preferences label:first-child{min-width:0}
+#preferences{display:flex;align-items:center;gap:6px;min-height:46px;padding:0 3px 3px;color:var(--secondary);font-size:13px}
+#preferences button{gap:4px;padding:0 10px;min-height:42px;border-radius:16px;background:#f4f5f7;font-weight:500;min-width:0}
+#preferences button:active,.prefList button:active{background:#e6ebf4}
 #preferences span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#preferences select{opacity:0;position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
-#preferences button{margin-left:auto}
-#preferences .pickEffort,#preferences svg,#preferences button{flex:none}
-#preferences small{font-size:12px}
-#preferences .invalid{color:#b82c26}
-@media(max-width:365px){#preferences{gap:7px;padding:0 4px;font-size:12px}}
+#preferences button[data-act="chooseMode"]{margin-left:auto;background:transparent;flex:none;padding:0 3px}
+#preferences #effortSelect{flex:none}
+#preferences .chosen{color:#244fb7;background:#edf2ff}
+#preferences .invalid{color:#a22b20}
+#modelNote{color:#636c7b;font-size:12px;padding:2px 8px 8px}
+#modelLayer{z-index:45}
+.modelSheet{max-height:88dvh;display:flex;flex-direction:column;padding-top:8px;overscroll-behavior:contain}
+.modelSheet header{margin:4px 0;min-height:48px}
+.modelSheet header button{background:#f4f5f7;width:36px;min-height:36px}
+.grip{width:35px;height:4px;border-radius:5px;background:#d3d6dc;margin:0 auto;flex:none}
+.pickerHint{color:var(--secondary);font-size:13px;line-height:1.6;padding:0 0 14px;border-bottom:1px solid var(--rule)}
+.prefList{min-height:0;overflow:auto;overscroll-behavior:contain;padding-top:6px}
+.prefList button{display:flex;width:100%;border-radius:14px;padding:11px 13px;min-height:53px;gap:12px;font-size:16px;justify-content:flex-start}
+.prefList small{font-weight:400;font-size:12px;color:var(--secondary);margin-left:10px}
+.prefList button[aria-pressed="true"]{background:#edf2ff;color:#214ec3;font-weight:600}
+@media(max-width:365px){#preferences{gap:4px;padding:0 0 4px;font-size:12px}#preferences button{padding:0 6px;gap:2px}}
 .inputbox{border:1px solid #e2e4e8;border-radius:28px;box-shadow:0 2px 12px #1721310a,0 1px 4px #19202e06;background:white;padding:5px}
 .inputbox:focus-within{border-color:#cacdd2}
 #typing,#pictures,#record{display:flex;align-items:flex-end;gap:2px}

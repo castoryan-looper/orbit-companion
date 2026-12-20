@@ -203,8 +203,14 @@ export class Tasks {
     if(t.status.type==='active' && status==='running' && turn?.status==='inProgress' && t.canAcceptDirectInput!==false) actions.push('steer');
     if((t.status.type==='idle'||t.status.type==='notLoaded') && ['done','failed','stopped'].includes(status) &&
        queue && !queue.data.length && t.canAcceptDirectInput!==false) actions.push('continue');
-    return {...data,status,actions,model:t.model||'',effort:t.reasoningEffort||'',revision:turn?.id||'',updated:t.updatedAt,
-      queue:(queue?.data||[]).map(q=>cut(inputText(q.input),600)),detached:t.status.type==='notLoaded'};
+    const detached=t.status.type==='notLoaded';
+    // A queue item has no model field. Only the process holding this thread
+    // can adjust its settings, and never change settings under existing items.
+    const queueModel=!detached&&t.status.type==='active'&&status==='running'&&turn?.status==='inProgress'&&
+      actions.includes('queue')&&queue.data.length===0&&t.canAcceptDirectInput!==false;
+    const branchModel=detached&&!!turn?.id&&actions.includes('queue')&&['running','recent','done','stopped','failed'].includes(status);
+    return {...data,status,actions,queueModel,branchModel,model:t.model||'',effort:t.reasoningEffort||'',revision:turn?.id||'',updated:t.updatedAt,
+      queue:(queue?.data||[]).map(q=>cut(inputText(q.input),600)),detached};
   }
   history(id){
     return this.rpc.call('thread/turns/list',{threadId:id,limit:16,sortDirection:'desc',itemsView:'summary',deferImages:true},4500);
@@ -322,7 +328,8 @@ export class Tasks {
     if(typeof nonce!=='string'||!/^[\da-f-]{36}$/i.test(nonce)||typeof projectId!=='string'||(mode==='new'?(id||revision):!id))throw new Fault('消息编号或目标无效');
     const input=messageInput(text,images);
     if(typeof model!=='string'||typeof effort!=='string'||(!model&&effort)||model.length>180||effort.length>50)throw new Fault('请重新选择模型和思考强度');
-    if(model&&!['new','continue'].includes(mode))throw new Fault('只有新对话或接续执行时可以切换模型',409);
+    if(model&&!['new','continue','queue','branch'].includes(mode))throw new Fault('即时指引沿用正在执行的模型',409);
+    if(mode==='branch'&&!model)throw new Fault('请先为分支选择模型',409);
     const choice={model,effort};
     const sig=digest(JSON.stringify([id,mode,input,revision,projectId,choice]));
     const old=this.sent.get(nonce);
@@ -363,15 +370,48 @@ export class Tasks {
     const t=(await this.list()).find(t=>t.id===id);
     if(!t)throw new Fault('该任务已不在同步范围内',404);
     const d=await this.detail(t);
-    if(!d.actions.includes(mode)||revision!==d.revision) throw new Fault('任务状态已变，请刷新后重新选择发送方式',409);
+    if((mode==='branch'?!d.branchModel:!d.actions.includes(mode))||revision!==d.revision) throw new Fault('任务状态已变，请刷新后重新选择发送方式',409);
+    if(mode==='queue'&&choice.model&&!d.queueModel)throw new Fault('此任务无法为排队消息切换模型，指引未发送',409);
     const options=await this.options(choice,t.modelProvider,input);
     const params={threadId:id,clientUserMessageId:nonce,input,...options};
     try {
+      if(mode==='branch'){
+        // The user explicitly confirmed a separate conversation. Never
+        // resume the original writer, copy a live turn or bypass its lock.
+        const latest=await this.turn(id);
+        if(latest?.id!==revision)throw new Fault('原任务已变化，请刷新确认',409);
+        const through=d.status==='done'?{lastTurnId:revision}:{beforeTurnId:revision};
+        let forkId;
+        try{
+          const fork=await this.rpc.call('thread/fork',{threadId:id,...through,model:options.model,
+            sandbox:'workspace-write',approvalPolicy:'on-request',ephemeral:false});
+          forkId=fork.thread?.id;
+          if(!forkId||forkId===id||fork.thread.status?.type!=='idle')throw new Error();
+          const {turn}=await this.rpc.call('turn/start',{...params,threadId:forkId});
+          if(!turn?.id||turn.status==='failed')throw new Error();
+          const title=cut(oneLine(t.name||t.preview)||'对话',52).split('\n')[0]+' · 分支';
+          await this.rpc.call('thread/name/set',{threadId:forkId,name:title},1800).catch(()=>{});
+          return {id:forkId,title,message:'已在新分支启动，原任务保持不变'};
+        }catch{
+          throw new Fault(forkId?'分支已创建，请先在任务列表核对执行情况':'未确认分支创建结果，请先核对任务列表',502);
+        }
+      }
       if(mode==='steer'){
         await this.rpc.call('turn/steer',{...params,expectedTurnId:revision});
         return {message:'Codex 已接收即时指引'};
       }
       if(mode==='queue'){
+        if(options.model){
+          const [latest,q]=await Promise.all([this.turn(id),this.rpc.call('thread/queue/list',{threadId:id,limit:1})]);
+          if(latest?.id!==revision||latest.status!=='inProgress'||q.data.length)
+            throw new Fault('执行状态或队列已变，请重新核对模型',409);
+          try{await this.rpc.call('thread/settings/update',{threadId:id,...options})}
+          catch{throw new Fault('电脑无法确认更换模型，未提交指引，请刷新后核对设置',409)}
+          try{
+            await this.rpc.call('thread/queue/add',{threadId:id,input,clientUserMessageId:nonce});
+          }catch{throw new Fault('已更新后续模型，未确认指引入队，请核对队列后再试',502)}
+          return {message:'已为后续轮次切换模型并排队，本轮保持不变'};
+        }
         await this.rpc.call('thread/queue/add',params);
         return {message:'已写入 Codex 队列，尚未确认执行'};
       }
@@ -379,7 +419,10 @@ export class Tasks {
         // Only an explicit Continue can resume. Never bypass the thread writer lock.
         try{
           await this.rpc.call('thread/resume',{threadId:id,excludeTurns:true,...(!this.rpc.proxy?{sandbox:'workspace-write',approvalPolicy:'on-request'}:{})});
-        }catch{throw new Fault('暂时无法接续。任务可能仍由桌面占用，可改用排队。',409);}
+        }catch(e){
+          const blocked=/already has an active writer/i.test(e.message);
+          throw Object.assign(new Fault('暂时无法接续。任务可能仍由桌面占用，可改用排队。',409),{blocked});
+        }
       }
       const [fresh,turn]=await Promise.all([this.rpc.call('thread/read',{threadId:id}),this.turn(id)]);
       if(fresh.thread.status.type!=='idle'||turn?.id!==revision)throw new Fault('任务已变化，请刷新确认',409);
@@ -389,6 +432,10 @@ export class Tasks {
     }catch(e){
       if(e instanceof Fault) throw e;
       throw new Fault('未确认提交结果，请查看任务和队列后再决定是否重发',502);
-    }finally{this.cache.delete(id);this.recent.delete(id);this.suggestions.forget(id,revision);}
+    }finally{
+      this.cache.delete(id);
+      this.recent.delete(id);
+      if(mode!=='branch')this.suggestions.forget(id,revision);
+    }
   }
 }

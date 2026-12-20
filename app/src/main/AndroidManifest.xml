@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.orbit.companion" android:versionCode="8" android:versionName="0.7.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.orbit.companion" android:versionCode="9" android:versionName="0.8.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="32"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
@@ -7,7 +7,7 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
-    <application android:label="随行" android:icon="@drawable/ic_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/Orbit">
+    <application android:label="Orbit" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/Orbit">
         <provider android:name=".UpdateProvider" android:authorities="com.orbit.companion.updates" android:exported="false" android:grantUriPermissions="true"/>
         <provider android:name=".CaptureProvider" android:authorities="com.orbit.companion.photo" android:exported="false" android:grantUriPermissions="true"/>
         <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize" android:windowSoftInputMode="adjustResize">
