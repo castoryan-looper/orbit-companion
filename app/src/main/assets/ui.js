@@ -656,6 +656,7 @@ function home(){
     <div id="counts">${tabs()}</div>
     <div id="list">${list()}</div>`;
 }
+let installedVersion="0.10.1";
 let updateInfo=null,updateStep='',updateMessage='',updatePercent=0;
 function updateCard(){
   const u=updateInfo,checking=updateStep==='checking',downloading=updateStep==='downloading';
@@ -668,7 +669,7 @@ function updateCard(){
     ${!pending?'<button data-act="otaCheck">检查更新</button>':''}</div>
     ${u?.newer&&u.notes?`<details><summary>本次更新</summary><p>${esc(u.notes)}</p></details>`:''}
     ${downloading?`<progress max="100" value="${updatePercent}" id="otaBar"></progress><button class="plain" data-act="otaCancel">取消下载</button>`:
-      u?.newer&&!pending?`<button class="primary" data-act="${u.ready?'otaInstall':'otaDownload'}">${u.ready?'打开系统安装器':'下载更新 · '+size}</button>`:''}
+      u?.newer&&!pending?`<button class="primary" data-act="${u.ready?'otaInstall':'otaDownload'}">${u.ready?'安装 '+u.version:'下载更新 · '+size}</button>`:''}
   </section>`;
 }
 function paintUpdate(){
@@ -678,6 +679,16 @@ window.otaProgress=pct=>{
   updatePercent=pct;
   const bar=$('#otaBar');
   if(bar){bar.value=pct;$('#updateNote').textContent=pct>=100?'正在验证文件和签名…':pct+'% · '+updateInfo.kind}
+};
+window.otaFinished=(version,target)=>{
+  installedVersion=version;
+  if(target&&version===target){
+    updateInfo=null;
+    updateMessage='已安装 '+version;
+  }else{
+    updateMessage='本次更新未完成，当前安装 '+version+'。请在系统安装器中确认后重试。';
+  }
+  paintUpdate();
 };
 async function updateAction(action){
   if(!native)return toast('请在 Android 客户端检查更新');
@@ -738,7 +749,7 @@ function manageComputer(pc){
     <button class="plain muted" data-act="forget" data-id="${esc(pc.key)}">移除这台电脑</button>`);
 }
 function connection(){
-  return `<header>${brand()}<span class="sub">Orbit 0.10.0</span></header><h1 class="title">${demo?'连接电脑':'我的电脑'}</h1>
+  return `<header>${brand()}<span class="sub">Orbit ${esc(installedVersion)}</span></header><h1 class="title">${demo?'连接电脑':'我的电脑'}</h1>
     ${!demo?`<section class="panel pcPanel">${machinesList('manage')}
       <button data-act="refresh" class="plain">${icon('refresh',18)} 同步全部电脑</button>
       ${!multi()?`<button class="plain" data-act="tail" data-id="${esc(target)}">设置 Tailscale 地址</button>
@@ -1285,6 +1296,7 @@ document.addEventListener('click',e=>{
   if(native){
     try{
       const state=await call('state');
+      installedVersion=state.installedVersion||installedVersion;
       edge=!!state.edge;offlineSpeech=!!state.offlineSpeech;
       if(state.paired){
         for(const device of state.devices||[state])addComputer(device);

@@ -29,8 +29,11 @@ public final class MainActivity extends Activity {
     private Uri photo;
     private Voice voice;
     private boolean resumed;
+    private static final int UPDATE_INSTALL=24;
+    private String installingVersion;
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if(saved!=null)installingVersion=saved.getString("installingVersion");
         java.io.File[] old=getCacheDir().listFiles((dir,name)->name.matches("shot-[0-9a-f-]{36}\\.jpg"));
         if(old!=null)for(java.io.File file:old)file.delete();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -64,7 +67,7 @@ public final class MainActivity extends Activity {
                 JSONObject response=computers.request(action,new JSONObject(data));
                 if(action.equals("state")){
                     boolean available=Edge.hasModels(getApplicationContext());
-                    response.put("edge",available&&Edge.canChat).put("offlineSpeech",available);
+                    response.put("installedVersion",updates.installedVersion()).put("edge",available&&Edge.canChat).put("offlineSpeech",available);
                     Edge.prepare(getApplicationContext());
                 }
                 reply(id,response);
@@ -90,8 +93,14 @@ public final class MainActivity extends Activity {
                             runOnUiThread(()->{
                                 try{
                                     if(!resumed){fail(id,"请在前台确认安装");return;}
-                                    startActivity(intent);
-                                    reply(id,new JSONObject().put("permission",!Intent.ACTION_VIEW.equals(intent.getAction())));
+                                    boolean permission=android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES.equals(intent.getAction());
+                                    if(permission)startActivity(intent);
+                                    else{
+                                        if(installingVersion!=null){fail(id,"系统安装器正在运行");return;}
+                                        startActivityForResult(intent,UPDATE_INSTALL);
+                                        installingVersion=version;
+                                    }
+                                    reply(id,new JSONObject().put("permission",permission));
                                 }catch(Exception e){fail(id,"无法打开系统安装页面");}
                             });
                         }
@@ -228,6 +237,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
+        if(code==UPDATE_INSTALL){reportUpdateResult();return;}
         if((code==22||code==23)&&mediaId!=null){
             if(result==RESULT_OK)readPhotos(data);else abortMedia(null);
             return;
@@ -237,6 +247,19 @@ public final class MainActivity extends Activity {
             else fail(scanId,"扫码未完成，可重试或粘贴配对串");
             scanId=null;
         }
+    }
+    private void reportUpdateResult(){
+        String target=installingVersion;
+        installingVersion=null;
+        if(view==null)return;
+        try{
+            String version=updates.readInstalledVersion();
+            view.evaluateJavascript("window.otaFinished("+JSONObject.quote(version)+","+JSONObject.quote(target==null?"":target)+")",null);
+        }catch(Exception ignored){}
+    }
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);
+        out.putString("installingVersion",installingVersion);
     }
     @Override public void onBackPressed(){
         if(view!=null)view.evaluateJavascript("window.backOrbit ? window.backOrbit() : false",value->{if(!"true".equals(value))moveTaskToBack(true);});

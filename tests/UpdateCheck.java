@@ -14,6 +14,12 @@ public final class UpdateCheck {
     }
     public static void main(String[] args)throws Exception{
         check(Updates.newer("0.10.0","0.9.0"));
+        String digest=new String(new char[64]).replace('\0','a');
+        check(Updates.apkName("0.10.1",digest).matches(Updates.APK_NAME));
+        check(!Updates.apkName("0.10.1",digest).equals(Updates.apkName("0.10.0",digest)));
+        check(!Updates.apkName("0.10.1",digest).equals(Updates.apkName("0.10.1",digest.replace('a','b'))));
+        try{Updates.apkName("../0.10.1",digest);throw new AssertionError();}
+        catch(IllegalArgumentException expected){}
         check(!Updates.newer("0.7.0","0.7.0"));
         check(!Updates.newer("0.6.9","0.7.0"));
         check(!Updates.newer("0.8.0-rc","0.7.0"));

@@ -12,7 +12,7 @@ const assert=require('node:assert/strict');
   const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(7000);
   await page.exposeFunction('bridgeMock',async(action,args)=>{
-   if(action==='state')return {paired:true,cacheSession:'test',cached:{tasks,time:Date.now()/1000}};
+   if(action==='state')return {paired:true,installedVersion:'0.10.1',cacheSession:'test',cached:{tasks,time:Date.now()/1000}};
    if(action==='cacheWrite'){if(args.thread)disk.set(args.thread.id,args.thread);return {ok:true}}
    if(action==='cacheRead')return {ok:true,...disk.get(args.id)};
    if(action==='cacheClear'){disk.clear();return {ok:true}}
@@ -56,6 +56,10 @@ const assert=require('node:assert/strict');
   await page.getByText('发现新版本 9.0.0').waitFor();
   assert.equal(await page.locator('#updates img').count(),0);
   await click('otaDownload');await click('otaInstall');await page.getByText(/授权 Orbit 安装/).waitFor();
+  await page.evaluate(()=>window.otaFinished('0.10.1','9.0.0'));
+  await page.getByText(/本次更新未完成，当前安装 0.10.1/).waitFor();
+  await page.evaluate(()=>window.otaFinished('9.0.0','9.0.0'));
+  await page.getByText('已安装 9.0.0').waitFor();
   await click('clearCache');await page.getByText(/对话缓存已清除/).waitFor();assert.equal(disk.size,0);
   assert.deepEqual(errors,[]);console.log('Cold offline display, delta, DOM reuse, recovery, drafts, OTA UI and clearing passed');
  }finally{blocked=false;await browser.close()}

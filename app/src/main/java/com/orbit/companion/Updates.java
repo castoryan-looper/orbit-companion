@@ -43,6 +43,7 @@ final class Updates {
         app=context.getApplicationContext();pm=app.getPackageManager();
         try{current=pm.getPackageInfo(app.getPackageName(),PackageManager.GET_SIGNATURES);}
         catch(Exception e){throw new IllegalStateException(e);}
+        cleanDownloads();
     }
     static boolean newer(String version,String old){
         if(!version.matches("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}")||!old.matches("[0-9]+\\.[0-9]+\\.[0-9]+"))return false;
@@ -109,7 +110,31 @@ final class Updates {
             return release.info();
         }finally{connection.disconnect();}
     }
-    private File ready(){return new File(app.getCacheDir(),"verified-update.apk");}
+    String installedVersion(){return current.versionName;}
+    String readInstalledVersion()throws Exception{
+        return pm.getPackageInfo(app.getPackageName(),0).versionName;
+    }
+    static final String APK_NAME="Orbit-([0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6})-[0-9a-f]{64}\\.apk";
+    static String apkName(String version,String sha){
+        String name="Orbit-"+version+"-"+sha+".apk";
+        if(!name.matches(APK_NAME))throw new IllegalArgumentException("Invalid update name");
+        return name;
+    }
+    private File ready(Release release){return new File(app.getCacheDir(),apkName(release.version,release.sha));}
+    private void cleanDownloads(){
+        File[] cached=app.getCacheDir().listFiles();
+        if(cached==null)return;
+        long expired=System.currentTimeMillis()-7L*24*60*60*1000;
+        for(File file:cached){
+            String name=file.getName();
+            if(name.equals("verified-update.apk")||name.equals("pending-update.apk")||name.startsWith("orbit-update-")&&name.endsWith(".part.apk")){
+                file.delete();
+                continue;
+            }
+            java.util.regex.Matcher matcher=java.util.regex.Pattern.compile(APK_NAME).matcher(name);
+            if(matcher.matches()&&(!newer(matcher.group(1),current.versionName)||file.lastModified()<expired))file.delete();
+        }
+    }
     private void verify(File file,Release r)throws Exception{
         if(!r.newer||!newer(r.version,current.versionName)||file.length()!=r.size)throw new IOException();
         MessageDigest digest=MessageDigest.getInstance("SHA-256");
@@ -129,12 +154,13 @@ final class Updates {
         Release r=release;
         if(r==null||!r.newer||!r.version.equals(version))throw new IOException();
         cancelled.set(false);
-        if(ready().isFile()&&ready().length()==r.size){
-            try{verify(ready(),r);return r.info().put("ready",true);}catch(Exception ignored){}
+        if(ready(r).isFile()&&ready(r).length()==r.size){
+            try{verify(ready(r),r);return r.info().put("ready",true);}catch(Exception ignored){}
         }
-        File temp=new File(app.getCacheDir(),"pending-update.apk");
-        HttpsURLConnection connection=open(r.url);
+        File temp=File.createTempFile("orbit-update-",".part.apk",app.getCacheDir());
+        HttpsURLConnection connection=null;
         try{
+            connection=open(r.url);
             try(InputStream in=connection.getInputStream();OutputStream out=new BufferedOutputStream(new FileOutputStream(temp))){
                 int n,last=-1;long total=0;
                 byte[] bytes=new byte[65536];
@@ -146,17 +172,18 @@ final class Updates {
                 }
             }
             verify(temp,r);
-            if(cancelled.get()||!temp.renameTo(ready()))throw new IOException();
+            if(cancelled.get()||!temp.renameTo(ready(r)))throw new IOException();
             return r.info().put("ready",true);
-        }finally{connection.disconnect();temp.delete();}
+        }finally{if(connection!=null)connection.disconnect();temp.delete();}
     }
     Intent installer(String version)throws Exception{
         Release r=release;
         if(r==null||!r.version.equals(version))throw new IOException();
-        verify(ready(),r);
+        verify(ready(r),r);
         if(!pm.canRequestPackageInstalls())return new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+app.getPackageName()));
-        Uri uri=Uri.parse("content://"+app.getPackageName()+".updates/verified-update.apk");
-        return new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
+        Uri uri=Uri.parse("content://"+app.getPackageName()+".updates/"+ready(r).getName());
+        return new Intent(Intent.ACTION_INSTALL_PACKAGE).setDataAndType(uri,"application/vnd.android.package-archive")
+            .putExtra(Intent.EXTRA_RETURN_RESULT,true)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
     }
 }
