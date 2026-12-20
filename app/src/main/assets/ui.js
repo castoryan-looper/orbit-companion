@@ -712,6 +712,20 @@ function machineTabs(){
   if(!multi())return '';
   return `<div class="machineTabs"><button data-act="scope" data-id="" aria-pressed="${!scope}">全部电脑</button>${[...computers.values()].map(pc=>`<button data-act="scope" data-id="${esc(pc.key)}" aria-pressed="${scope===pc.key}"><i class="pcDot ${pc.online?'ok':pc.error?'off':''}"></i><span>${esc(nameOf(pc))}</span></button>`).join('')}</div>`;
 }
+function usageCard(pc){
+  const usage=pc.info.usage;
+  const status=pc.online?(usage?'更新于 '+age(usage.updated):pc.info.usage===null?'暂未获取，可同步重试':'等待电脑返回额度'):(usage?'离线 · 上次更新 '+age(usage.updated):'等待电脑同步');
+  const duration=n=>!n?'':n%1440===0?n/1440+' 天':n%60===0?n/60+' 小时':n+' 分钟';
+  const resetTime=n=>new Date(n*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+  return `<section class="panel quota"><div class="line"><h3>Codex 套餐额度</h3><span class="sub">${esc(nameOf(pc))}</span></div>
+    <p class="sub">${esc(status)}</p>
+    ${(usage?.limits||[]).map(limit=>`<div class="quotaBucket"><strong>${esc(limit.name)}${limit.plan?' · '+esc(limit.plan):''}</strong>
+      ${limit.windows.map(window=>`<div class="quotaWindow"><div class="line"><span>${duration(window.minutes)||'额度周期'}</span>
+      <b>剩余 ${Math.floor(window.remaining)}%</b></div>
+      <progress max="100" value="${window.remaining}" aria-label="剩余额度"></progress>
+      ${window.resetsAt?`<small class="sub">${resetTime(window.resetsAt)} 重置</small>`:''}</div>`).join('')}</div>`).join('')}
+  </section>`;
+}
 function manageComputer(pc){
   if(!pc)return;
   manage=pc.key;modal='computer';
@@ -724,7 +738,7 @@ function manageComputer(pc){
     <button class="plain muted" data-act="forget" data-id="${esc(pc.key)}">移除这台电脑</button>`);
 }
 function connection(){
-  return `<header>${brand()}<span class="sub">Orbit 0.9.0</span></header><h1 class="title">${demo?'连接电脑':'我的电脑'}</h1>
+  return `<header>${brand()}<span class="sub">Orbit 0.10.0</span></header><h1 class="title">${demo?'连接电脑':'我的电脑'}</h1>
     ${!demo?`<section class="panel pcPanel">${machinesList('manage')}
       <button data-act="refresh" class="plain">${icon('refresh',18)} 同步全部电脑</button>
       ${!multi()?`<button class="plain" data-act="tail" data-id="${esc(target)}">设置 Tailscale 地址</button>
@@ -736,6 +750,7 @@ function connection(){
     <button class="primary" data-act="scan">${icon('scan')} ${demo?'扫描电脑配对码':'扫码添加电脑'}</button>
     <button class="plain" data-act="manual">粘贴配对串</button></section>
     ${warn()}<button class="panel setting" data-act="slow">${icon('battery',24)}<div class="grow"><h3>省电同步</h3><div class="sub">${slow()?'前台每 30 秒刷新':'前台每 5–15 秒刷新'}，后台暂停</div></div><span class="toggle ${slow()?'yes':''}"></span></button>
+    ${!demo?[...computers.values()].map(usageCard).join(''):''}
     <div id="updates">${updateCard()}</div>
     <div class="fine">${offlineSpeech?'普通话听写由手机离线完成，录音不会传给电脑。':'语音输入交给目标电脑转写。'}每次最长 60 秒。每台电脑单独加密保存任务索引和最近 24 段对话，每台最多 12 MB。移除电脑会清除它的缓存。${edge?'手机会在已完成的对话里离线判断下一步。':''}<br>电脑需保持唤醒和联网。离线时可以查看缓存，指引不会转发到其他电脑。</div>`;
 }
@@ -905,7 +920,8 @@ function sync(force=false){
 async function poll(pc,force){
   const id=selected,raw=id?current()?.rawId:'',chat=page==='chat',token=epoch;
   if(id&&(!raw||owner()!==pc))return;
-  const context=JSON.stringify([raw,chat]);
+  const withUsage=page==='connect';
+  const context=JSON.stringify([raw,chat,withUsage]);
   if(pc.busy){
     if(force||pc.context!==context||pc.sequence!==pc.started)pc.repeat=true;
     return;
@@ -913,11 +929,11 @@ async function poll(pc,force){
   pc.busy=true;pc.context=context;pc.started=pc.sequence;loading=true;
   let repaint=true;
   const removed=()=>epoch!==token||computers.get(pc.key)!==pc;
-  const outdated=()=>removed()||pc.started!==pc.sequence||id!==selected||blockingSheet()||sending||mediaBusy||connecting||chat!==(page==='chat');
+  const outdated=()=>removed()||pc.started!==pc.sequence||id!==selected||blockingSheet()||sending||mediaBusy||connecting||chat!==(page==='chat')||withUsage!==(page==='connect');
   try{
     if(id)await restoreThread(id);
     if(outdated())return;
-    const args={id:raw,version:pc.info.version,force,chat,withModels:true,incremental:1,since:pc.frames.since(raw)};
+    const args={id:raw,version:pc.info.version,force,chat,withModels:true,withUsage,incremental:1,since:pc.frames.since(raw)};
     let next=await remote(pc,'sync',args);
     if(outdated())return;
     if(next.patch){
@@ -952,7 +968,7 @@ async function poll(pc,force){
       }
       if(id&&current()?.waitingUntil>Date.now()&&!rows.some(t=>t.id===id)){rows.unshift(current());next.version='';}
       pc.rows=rows;
-      pc.info={...next,tasks:undefined,detail:undefined};
+      pc.info={usage:pc.info.usage,...next,tasks:undefined,detail:undefined};
       combine();
       const preselected=modelDrafts.get(id);
       if(id&&preselected&&preselected.revision===next.detail?.revision&&next.detail.actions.includes('continue')&&sendMode()==='queue'){
@@ -991,7 +1007,7 @@ async function poll(pc,force){
       if(repaint&&!modal)render();
       else if($('#message')){renderPrefs();growInput()}
     }
-    if(!removed()&&(again||id!==selected||chat!==(page==='chat'))&&(!selected||owner()===pc)&&!blockingSheet()&&!sending&&!mediaBusy&&!connecting&&!paused){
+    if(!removed()&&(again||id!==selected||chat!==(page==='chat')||withUsage!==(page==='connect'))&&(!selected||owner()===pc)&&!blockingSheet()&&!sending&&!mediaBusy&&!connecting&&!paused){
       poll(pc,!!again);
     }
     plan();

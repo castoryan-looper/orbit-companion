@@ -136,7 +136,7 @@ export class Tasks {
   }
   attach(rpc){
     if(this.rpc)this.rpc.onPrediction=null;
-    this.rpc=rpc;this.catalog=null;
+    this.rpc=rpc;this.catalog=null;this.usage=null;
     rpc.onPrediction=event=>this.suggestions.event(event);
     this.invalidate();
   }
@@ -271,7 +271,31 @@ export class Tasks {
     if(!model.images&&input.some(i=>i.type==='image'))throw new Fault('所选模型不支持图片，请切换模型',409);
     return {model:model.id,...(choice.effort?{effort:choice.effort}:{})};
   }
-  async snapshot({id,version,force=false,chat=false,withModels=false}={}){
+  accountUsage(force){
+    if(this.usage && (this.usage.pending || !force && this.usage.until>Date.now()))return this.usage.promise;
+    const entry={pending:true,until:0};
+    this.usage=entry;
+    entry.promise=Promise.resolve().then(()=>this.rpc.call('account/rateLimits/read',undefined,4500)).then(response=>{
+      const buckets=Object.values(response?.rateLimitsByLimitId||{}).filter(Boolean);
+      if(!buckets.length&&response?.rateLimits)buckets.push(response.rateLimits);
+      const limits=buckets.slice(0,16).map(bucket=>{
+        const windows=[bucket.primary,bucket.secondary].filter(w=>Number.isFinite(w?.usedPercent)).map(w=>({
+          remaining:Math.max(0,Math.min(100,100-w.usedPercent)),
+          minutes:Number.isFinite(w.windowDurationMins)&&w.windowDurationMins>0?w.windowDurationMins:null,
+          resetsAt:Number.isFinite(w.resetsAt)&&w.resetsAt>0?w.resetsAt:null
+        }));
+        return {name:cut(bucket.limitName||bucket.limitId||'Codex',80),plan:cut(bucket.planType||'',32),windows};
+      }).filter(limit=>limit.windows.length);
+      return limits.length?{updated:Math.floor(Date.now()/1000),limits}:null;
+    }).catch(()=>null).then(result=>{
+      entry.pending=false;
+      entry.until=Date.now()+(result?120000:30000);
+      return result;
+    });
+    return entry.promise;
+  }
+  async snapshot({id,version,force=false,chat=false,withModels=false,withUsage=false}={}){
+    const usage=withUsage===true?this.accountUsage(force===true):null;
     let [threads,projects]=await Promise.all([this.list(),pages(this.rpc,'project/list',{},3000).catch(()=>null)]);
     if(!threads.length && this.cache.size){
       // A just-restarted index can briefly be empty. Confirm before clearing the phone.
@@ -320,7 +344,11 @@ export class Tasks {
     const result={host:os.hostname(),shared:this.rpc.proxy,allLocal:this.allLocal,projectsUnavailable:!projects,
       projects:(projects||[]).filter(p=>p.roots?.[0]?.path).map(p=>({id:p.id,name:p.name})),
       activityUnavailable:!activity&&!this.rpc.proxy,tasks:cards,detail,detailError:!!target&&!detail};
-    if(withModels===true)result.models=await this.models(target?.modelProvider,force===true);
+    if(withModels===true){
+      result.models=await this.models(target?.modelProvider,force===true);
+
+    }
+    if(withUsage===true)result.usage=await usage;
     const next=digest(JSON.stringify([id,result]));
     return version===next?{unchanged:true}:{...result,version:next};
   }

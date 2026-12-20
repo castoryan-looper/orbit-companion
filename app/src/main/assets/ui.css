@@ -211,6 +211,9 @@ input{background:white}textarea:focus,input:focus{border-color:#2b56c5}
 .pcDot.ok{background:#219c72}.pcDot.off{background:#db8a32}
 .machines .grow{text-align:left;overflow-wrap:anywhere}.machines small{font-weight:400;color:var(--secondary)}
 .pcPanel{padding-top:5px}.pcPanel .machines{border-bottom:1px solid var(--rule)}
+.quota .line{gap:8px}.quota .line .sub{text-align:right;overflow-wrap:anywhere}
+.quota p{margin:5px 0}.quotaBucket{margin-top:12px}.quotaWindow{margin-top:8px;font-size:14px}
+.quotaWindow progress{display:block;width:100%;height:7px;margin:6px 0;accent-color:#3866cf}
 .target{font-weight:600;color:#204899;background:#eff4ff;padding:0 14px;border-radius:24px}
 .projectPicker.machines button{min-height:66px}
 @media(max-width:365px){.chatDock{margin:0 -4px}.welcome h1{font-size:24px}.recents>button{font-size:14px;gap:8px;min-height:48px}#typing button{width:38px}}
