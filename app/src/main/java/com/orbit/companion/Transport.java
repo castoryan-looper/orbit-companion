@@ -22,8 +22,8 @@ final class Transport {
     private long retryTailAt;
     private String startupPin="",startupAddress="";
     private static final String ALIAS="OrbitDeviceV1";
-    Transport(Context ctx) {
-        prefs=ctx.getSharedPreferences("device",Context.MODE_PRIVATE);
+    Transport(Context ctx,String computer) {
+        prefs=ctx.getSharedPreferences("primary".equals(computer)?"device":"device-"+computer,Context.MODE_PRIVATE);
         // Optional per-installation hint, consisting only of the public certificate
         // digest and the overlay IP. It cannot create or replace a pairing.
         try(BufferedReader input=new BufferedReader(new InputStreamReader(
@@ -34,7 +34,9 @@ final class Transport {
             }
         }catch(IOException ignored){}
     }
-    private SecretKey keystore() throws Exception {
+    boolean paired(){return prefs.contains("sealed");}
+    boolean sameIdentity(String pin) throws Exception {return paired()&&pin.equals(load().getString("pin"));}
+    private static synchronized SecretKey keystore() throws Exception {
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore");
         ks.load(null);
         if(ks.containsAlias(ALIAS)) return (SecretKey)ks.getKey(ALIAS,null);
@@ -172,7 +174,7 @@ final class Transport {
                 return new JSONObject().put("paired",true);
             case "forget":
                 lastGood=null;retryTailAt=0;
-                prefs.edit().remove("sealed").commit();
+                if(!prefs.edit().remove("sealed").commit())throw new IOException();
                 return new JSONObject();
             case "state":
                 return new JSONObject().put("paired",prefs.contains("sealed"));

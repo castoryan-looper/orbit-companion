@@ -15,7 +15,14 @@ import org.json.JSONObject;
 final class Vault {
     static final String HISTORY="history",INDEX="index";
     private final File root;
-    Vault(Context context){root=context.getNoBackupFilesDir();}
+    Vault(Context context){this(context,"primary");}
+    private final String scope;
+    Vault(Context context,String pc){
+        if(!pc.matches("primary|[0-9a-f]{32}"))throw new IllegalArgumentException();
+        scope=pc.equals("primary")?"":pc+"/";
+        root=scope.isEmpty()?context.getNoBackupFilesDir():new File(context.getNoBackupFilesDir(),pc);
+        if(!root.isDirectory()&&!root.mkdirs()&&!root.isDirectory())throw new IllegalStateException();
+    }
     private AtomicFile file(String name){
         if(!INDEX.equals(name)&&!HISTORY.equals(name)&&!name.matches("thread-[0-9a-f]{64}"))throw new IllegalArgumentException();
         return new AtomicFile(new File(root,"orbit-"+name+".bin"));
@@ -32,7 +39,7 @@ final class Vault {
     synchronized void save(String name,String json)throws Exception{
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE,key());
-        cipher.updateAAD(name.getBytes(StandardCharsets.UTF_8));
+        cipher.updateAAD((scope+name).getBytes(StandardCharsets.UTF_8));
         byte[] bytes=cipher.doFinal(json.getBytes(StandardCharsets.UTF_8));
         AtomicFile dst=file(name);
         FileOutputStream out=dst.startWrite();
@@ -44,7 +51,7 @@ final class Vault {
             byte[] bytes=file(name).readFully();
             Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,bytes,0,12));
-            cipher.updateAAD(name.getBytes(StandardCharsets.UTF_8));
+            cipher.updateAAD((scope+name).getBytes(StandardCharsets.UTF_8));
             return new JSONObject(new String(cipher.doFinal(bytes,12,bytes.length-12),StandardCharsets.UTF_8));
         }catch(Exception ignored){return new JSONObject();}
     }

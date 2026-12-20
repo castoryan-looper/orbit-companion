@@ -1,12 +1,21 @@
-# Orbit 0.8.0
+# Orbit 0.9.0
 
 面向个人使用的 Android 测试版和 Windows 配套程序。电脑端仍运行 Codex。Android 端可同步进度、查看回复和文件差异、在原任务补充指引。独立开发，与官方客户端没有隶属关系。产品取舍、验收指标和随身设备路线见 [PLAN.md](PLAN.md)。
+
+## 多台工作电脑
+
+在每台 Windows 电脑上运行配套服务并登录 Codex。手机在「连接 → 扫码添加电脑」逐台配对，原有配对会保留。登录同一 Codex 账号的电脑也要分别授权。Tailscale 负责网络连通，不会自动授予任务控制权。
+
+- 「任务」默认汇总所有电脑，顶部可以按电脑过滤。每台电脑下按项目划分，即使项目名和任务编号相同，也会分别显示。
+- 新建对话时，先点电脑名称，再选项目、模型和思考强度。切换新对话的目标时，当前未发的文字、图片、项目和模型选择在应用内分别保留。任务列表的筛选只改变可见范围。
+- 已有对话和分支始终发往来源电脑。断网后只显示上次内容，不会自动改投或重发。任务列表会独立同步各台电脑，查看对话时只请求当前电脑的详情。
+- 在「连接」点电脑名可以查看任务、管理网络、清除缓存或单独移除该电脑。解除授权还需要在这台电脑的配对页撤销手机。
 
 ## 安装和更新
 
 从 [GitHub Releases](https://github.com/castoryan-looper/orbit-companion/releases/latest) 下载 Windows 配套包和 Android 安装包。首次安装使用名称以 `-ARM64.apk` 结尾的完整版，或不带后缀的轻量版。标有 `-OTA-` 的安装包需要手机已有匹配版本的两个离线模型，仅用于原位升级。安装后可在「连接 → 检查更新」查看新版说明和下载大小。下载由用户发起，手机直接访问 GitHub，无需电脑或 GitHub 账号。核对版本、签名和摘要后交给系统安装器，按需允许此来源安装应用。电脑服务仍需单独更新。
 
-打开任务先展示手机已缓存的内容，后台再同步电脑状态。缓存标记消失后可按电脑当前允许的方式提交。只保存已打开任务的近期消息、公开进度和结果预览，包含可能敏感的文件差异。最多 24 个任务、合计 12 MiB，使用 Android Keystore 加密。原图、录音、未发草稿和输入建议不进入对话缓存。在「连接」可清除对话缓存。断网时无法感知电脑上的撤销操作，恢复同步后剔除已移出范围的任务。
+打开任务先展示手机已缓存的内容，后台再同步电脑状态。缓存标记消失后可按电脑当前允许的方式提交。只保存已打开任务的近期消息、公开进度和结果预览，包含可能敏感的文件差异。每台电脑最多 24 个任务、合计 12 MiB，使用 Android Keystore 加密。原图、录音、未发草稿和输入建议不进入对话缓存。在「连接」可清除对话缓存。断网时无法感知电脑上的撤销操作，恢复同步后剔除已移出范围的任务。
 
 ## 在同一个输入框里继续工作
 
@@ -42,7 +51,7 @@
 
 ## 第一次使用
 
-1. 将完整包 `Orbit-0.8.0-ARM64.apk` 或轻量包 `Orbit-0.8.0.apk` 传到兼容的 Android 8.0 及以上手机，确认文件来源后安装。请使用较新的 Android System WebView。未配对时显示演示任务和示例模型。电脑也能打开 `Orbit-preview.html` 离线体验演示。
+1. 将完整包 `Orbit-0.9.0-ARM64.apk` 或轻量包 `Orbit-0.9.0.apk` 传到兼容的 Android 8.0 及以上手机，确认文件来源后安装。请使用较新的 Android System WebView。未配对时显示演示任务和示例模型。电脑也能打开 `Orbit-preview.html` 离线体验演示。
 2. Windows 电脑打开已登录的 Codex，确认能看到任务。需要 Node.js 22 和 Windows PowerShell 5.1。把 `Orbit-Windows.zip` 完整解压后双击 `Start-Orbit.cmd`。在源码目录也能直接双击同名文件，使用随 npm 安装的二维码模块。
 3. 手机与电脑接入同一个可信局域网。若有多个地址，在命令窗口选择手机能访问的那个。出门后如需用蜂窝网络，请先让电脑和手机加入同一个私有 VPN，再选择对应的私网 IPv4 地址，使用该地址配对。无需也不应把端口映射到公网。
 4. 电脑浏览器会显示配对页。若浏览器没有自动打开，就在本机使用窗口打印的链接。手机进入「连接 → 扫描电脑配对码」。也可在电脑展开复制配对串，再在手机「粘贴配对串」。二维码三分钟内有效，刷新会替换旧码。不要分享页面地址、截图或配对串。
@@ -90,13 +99,14 @@
 源码使用原生 Java、随包 WebView 界面、ZXing Core 3.5.3 和 Node.js。二维码生成使用 qrcode-terminal 0.12.0。ZXing 许可随 APK 资源提供，Windows 压缩包包含二维码库及其许可。未依赖 Gradle 在线解析。
 
 - 在项目根目录，指定 `JAVA_HOME` 为 JDK 8，`ANDROID_HOME` 为包含 platform 32 与 build-tools 32.0.0 的 Android SDK。运行 `.\\build.ps1`。首次从 Maven Central 获取 ZXing 并校验 SHA-256，测试签名保存在忽略的 `build` 目录，APK 输出到 `dist`。本地签名仅供测试。
+- `node tests/computers.cjs` 用相同的项目和任务编号验证多机增量同步、草稿隔离、目标选择、缓存及离线恢复。`node --test tests/connect-pc.test.mjs` 验证专用接入包对目标设备与网络地址的校验。
 - `node tests/model-routing.mjs` 用两个隔离的 Codex 进程验证排队切换、分支上下文与原任务状态。`node tests/model-picker.cjs` 用触屏事件检查预选、草稿和分支确认。
 - `node tests/model-settings.mjs` 在临时 Codex 目录中用回环模型核对首轮和下一轮的实际请求，验证模型与思考强度。
 - `node tests/tasks.test.mjs` 检查状态、脱敏范围、轮次变化、防重复和无变化同步。`node tests/live.mjs` 只读本地任务。`node tests/queue.mjs` 在隔离的 CODEX_HOME 和回环模拟模型上验证即时引导、跨进程队列和接续。
 - `.\\tests\\transport.ps1` 在本机用 Java 编译实际的网络及扫码校验代码，需要 Gradle 本地缓存中的 org.json 测试依赖。该测试使用回环地址，验证二维码解码、固定证书、一次性配对、中文收发和撤销。
 - `node tests/chat.mjs` 在隔离目录中测试独立会话、项目归属、图片发送和回看。先运行 `powershell.exe -NoProfile -File tests/synth-voice.ps1` 再执行传输测试，还会核对本机中文合成语音的转写。
 - `node tests/ui.cjs`、`node tests/native-flow.cjs`、`node tests/multimodal.cjs`、`node tests/offline.cjs`、`node tests/suggestions.cjs` 需要 Chrome 及 playwright-core，可用 `PLAYWRIGHT_DIR` 指向本机模块。通过后执行 `python tools/package.py`，生成离线演示、Windows 配套包、源码包及摘要。该脚本同时核对 APK 内页面与源码一致。
-- `.\build.ps1 -Edge -UseLocalTail` 生成专供本机已配对设备使用的 `Orbit-0.8.0-OnePlus.apk`。除模型和合成测试音频外，仅附带本机公开证书指纹和 Tailscale 地址，指纹匹配后才使用提示。通用版不带本机地址。
+- `.\build.ps1 -Edge -UseLocalTail` 生成专供本机已配对设备使用的 `Orbit-0.9.0-OnePlus.apk`。除模型和合成测试音频外，仅附带本机公开证书指纹和 Tailscale 地址，指纹匹配后才使用提示。通用版不带本机地址。
 - 发布使用 `.\Publish-Orbit.ps1`。它要求干净的 Git 工作区、与已发布版本一致的签名、GitHub 仓库写入权限和 Python requests。发布时复核版本、签名及白名单，推送 main 与版本标签，上传到草稿 Release，逐个核对摘要再公开。参见 [RELEASE.md](RELEASE.md)。
 
 接口参考见 [OpenAI App Server](https://learn.chatgpt.com/docs/app-server)。实验队列按本机 Codex 生成的协议类型实现，升级后可重新运行隔离测试。

@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
 if(-not (Test-Path -LiteralPath 'build\orbit-debug.keystore')){throw 'Existing signing key required'}
 if(git status --porcelain){throw 'Commit the release source before publishing'}
-node --test tests/tasks.test.mjs tests/delta.test.mjs
+node --test tests/tasks.test.mjs tests/delta.test.mjs tests/connect-pc.test.mjs
 if($LASTEXITCODE){throw 'Tests failed'}
 .\build.ps1
 .\build.ps1 -Compact

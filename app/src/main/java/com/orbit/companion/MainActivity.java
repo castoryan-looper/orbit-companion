@@ -18,13 +18,12 @@ import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private WebView view;
-    private Transport transport;
+    private Computers computers;
+    private String voiceComputer="";
     private Updates updates;
     private final ExecutorService updater=Executors.newSingleThreadExecutor();
-    private Vault vault;
     private final ExecutorService disk=Executors.newSingleThreadExecutor();
-    private volatile String cacheSession="";
-    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final ExecutorService worker=Executors.newFixedThreadPool(6);
     private String scanId;
     private String mediaId;
     private Uri photo;
@@ -36,8 +35,7 @@ public final class MainActivity extends Activity {
         if(old!=null)for(java.io.File file:old)file.delete();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         updates=new Updates(this);
-        transport=new Transport(getApplicationContext());
-        vault=new Vault(this);
+        computers=Computers.get(this);
         view=new WebView(this);
         view.setBackgroundColor(0xffffffff);
         WebSettings s=view.getSettings();
@@ -60,42 +58,16 @@ public final class MainActivity extends Activity {
     private void fail(String id,String message) {
         try{reply(id,new JSONObject().put("error",message));}catch(Exception ignored){}
     }
-    private void saveIndex(JSONObject response){
-        try{
-            JSONArray tasks=response.getJSONArray("tasks"),index=new JSONArray();
-            for(int i=0;i<tasks.length();i++){
-                JSONObject t=tasks.getJSONObject(i);
-                index.put(new JSONObject(t,new String[]{"id","title","project","projectId","projectOrder","updated","status"}));
-            }
-            vault.allow(index);
-            vault.save(Vault.INDEX,new JSONObject().put("tasks",index).put("time",System.currentTimeMillis()/1000).toString());
-        }catch(Exception ignored){}
-    }
     private void request(String id,String action,String data) {
         worker.execute(()->{
             try {
-                JSONObject response=transport.request(action,new JSONObject(data));
+                JSONObject response=computers.request(action,new JSONObject(data));
                 if(action.equals("state")){
                     boolean available=Edge.hasModels(getApplicationContext());
                     response.put("edge",available&&Edge.canChat).put("offlineSpeech",available);
                     Edge.prepare(getApplicationContext());
-                    if(response.optBoolean("paired")){
-                        JSONObject saved=vault.load(Vault.INDEX);
-                        if(saved.has("tasks"))vault.allow(saved.getJSONArray("tasks"));
-                        response.put("cached",saved);
-                        cacheSession=java.util.UUID.randomUUID().toString();
-                        response.put("cacheSession",cacheSession);
-                    }
-                }
-                if(action.equals("forget")||response.optBoolean("revoked")||(response.optBoolean("paired")&&!action.equals("state"))){
-                    cacheSession="";vault.revoke();
-                    if(response.optBoolean("paired")){
-                        cacheSession=java.util.UUID.randomUUID().toString();
-                        response.put("cacheSession",cacheSession);
-                    }
                 }
                 reply(id,response);
-                if(action.equals("sync")&&response.has("tasks"))saveIndex(response);
             }
             catch(javax.net.ssl.SSLException e){fail(id,"电脑证书不匹配或已过期，请核对电脑并重新配对");}
             catch(Exception e){fail(id,action.equals("send")?"未确认送达，请先检查队列，避免重复发送":"无法连接，请检查电脑端窗口和网络，确认两端在同一局域网或私有 VPN");}
@@ -131,19 +103,7 @@ public final class MainActivity extends Activity {
             }else if("cacheRead".equals(action)||"cacheWrite".equals(action)||"cacheClear".equals(action)){
                 disk.execute(()->{
                     try{
-                        JSONObject args=new JSONObject(data),result=new JSONObject();
-                        synchronized(vault){
-                            if(!cacheSession.isEmpty()&&cacheSession.equals(args.optString("session"))){
-                                if("cacheRead".equals(action))result=vault.readThread(args.getString("id"));
-                                else if("cacheClear".equals(action))vault.prune(true);
-                                else{
-                                    if(args.has("tasks"))saveIndex(args);
-                                    if(args.has("thread"))vault.writeThread(args.getJSONObject("thread"));
-                                }
-                                result.put("ok",true);
-                            }
-                        }
-                        reply(id,result);
+                        reply(id,computers.cache(action,new JSONObject(data)));
                     }catch(Exception e){fail(id,"无法读写手机缓存");}
                 });
             }else if("nextIntent".equals(action)){
@@ -154,7 +114,13 @@ public final class MainActivity extends Activity {
                     });
                 }catch(Exception e){fail(id,"未能识别建议类型");}
             }else if("gallery".equals(action)||"camera".equals(action)||"clipboard".equals(action)||"voice".equals(action)){
-                runOnUiThread(()->launchInput(id,action));
+                runOnUiThread(()->{
+                    if("voice".equals(action)&&mediaId==null){
+                        try{voiceComputer=new JSONObject(data).optString("computer");}
+                        catch(Exception e){fail(id,"请重新选择电脑");return;}
+                    }
+                    launchInput(id,action);
+                });
             }else if("voiceStop".equals(action)||"voiceCancel".equals(action)){
                 runOnUiThread(()->{if(voice!=null)voice.stop("voiceCancel".equals(action));reply(id,new JSONObject());});
             }else if("scan".equals(action)){
@@ -239,7 +205,7 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     view.evaluateJavascript("window.micLevel(-1,0)",null);
-                    request(id,"dictate","{\"audio\":\""+audio+"\"}");
+                    request(id,"dictate","{\"computer\":"+JSONObject.quote(voiceComputer)+",\"audio\":\""+audio+"\"}");
                 });
             }
         });

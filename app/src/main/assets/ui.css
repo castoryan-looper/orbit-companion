@@ -202,4 +202,15 @@ input{background:white}textarea:focus,input:focus{border-color:#2b56c5}
 .projectPicker button{width:100%;padding:14px 0;gap:13px}
 .projectPicker button+button{border-top:1px solid var(--rule)}
 @media(max-height:560px){.landing .recents{display:none}.welcome h1{font-size:22px}.welcome{min-height:80px;padding:0}.chatPage:has(.landing):has(#message:focus){padding-bottom:0}body:has(.landing):has(#message:focus) #nav{display:none}.chatDock{padding-bottom:8px}#chatHead{min-height:48px}}
+.machineTabs{display:flex;gap:8px;overflow:auto;padding:0 0 10px;scrollbar-width:none}
+.machineTabs button{flex:none;max-width:72%;padding:0 13px;border-radius:12px;background:#f4f6f8;gap:7px;font-size:14px;min-height:40px;color:var(--secondary)}
+.machineTabs button[aria-pressed=true]{background:#192237;color:white}
+.machineTabs span,.group .origin{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.group .origin{font-size:11px;max-width:32%;color:#546580;flex-shrink:2}
+.pcDot{flex:none;width:8px;height:8px;background:#a1a9b4;border-radius:100%}
+.pcDot.ok{background:#219c72}.pcDot.off{background:#db8a32}
+.machines .grow{text-align:left;overflow-wrap:anywhere}.machines small{font-weight:400;color:var(--secondary)}
+.pcPanel{padding-top:5px}.pcPanel .machines{border-bottom:1px solid var(--rule)}
+.target{font-weight:600;color:#204899;background:#eff4ff;padding:0 14px;border-radius:24px}
+.projectPicker.machines button{min-height:66px}
 @media(max-width:365px){.chatDock{margin:0 -4px}.welcome h1{font-size:24px}.recents>button{font-size:14px;gap:8px;min-height:48px}#typing button{width:38px}}

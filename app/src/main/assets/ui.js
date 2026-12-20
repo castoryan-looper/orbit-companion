@@ -66,7 +66,7 @@ const needs=t=>['input','approval','failed'].includes(t.status);
 const running=t=>t.status==='running';
 const dormant=t=>!running(t)&&!['input','approval'].includes(t.status)&&!!t.updated&&Date.now()/1000-t.updated>=7*86400;
 const pick=t=>dormant(t)?5:running(t)?0:needs(t)?1:t.status==='recent'?2:t.status==='done'?4:3;
-const projectKey=t=>t.projectId??t.project;
+const projectKey=t=>t.computer?t.computer+':'+(t.projectId??t.project):(t.projectId??t.project);
 const folded=new Set();
 let data={tasks:[]},page='chat',tab='ideas',selected='',filter=0,search=false,query='',modal='',preview=null;
 let demo=true,online=false,paused=false,loading=false,lastSync=0,problem='',timer,toastTimer,sending=false,connecting=false;
@@ -74,7 +74,86 @@ let epoch=0,mode='',resumeScroll=0;
 const drafts=new Map();
 const current=()=>data.tasks.find(t=>t.id===selected);
 const slow=()=>localStorage.getItem('slow')==='yes';
-const seen=r=>!!localStorage.getItem('seen_'+r.key);
+const seen=r=>!!localStorage.getItem(resultKey(r.key));
+// A thread id is local to its computer. Only raw ids go over that computer's wire.
+const computers=new Map();
+let target='',scope='',manage='',cacheNotice=false;
+const multi=()=>computers.size>1;
+const scoped=(pc,id)=>pc?.key&&id?pc.key+':'+id:id;
+const owner=()=>computers.get(selected?current()?.computer:target);
+const deviceName=pc=>pc?.info.host||pc?.name||'电脑';
+function nameOf(pc){
+  const name=deviceName(pc);
+  return pc&&[...computers.values()].filter(x=>deviceName(x)===name).length>1?name+' · '+pc.key.slice(0,5):name;
+}
+function remote(pc,action,args={}){
+  if(!pc||computers.get(pc.key)!==pc)return Promise.reject(Error('这台电脑已移除，请重新选择'));
+  return call(action,pc.key?{...args,computer:pc.key}:args);
+}
+const localRow=(pc,t)=>({...t,id:scoped(pc,t.id),rawId:t.id,computer:pc.key});
+function addComputer(device){
+  const key=device.key||'';
+  if(computers.has(key))return computers.get(key);
+  if(key==='primary'){
+    // Preserve bookmarks from the original single-computer installation.
+    for(const old of Object.keys(localStorage)){
+      if(!/^(watch_|seen_)/.test(old)||old.includes(':'))continue;
+      const dest=old.replace(/^(watch_|seen_)/,'$1primary:');
+      localStorage.setItem(dest,localStorage.getItem(old));localStorage.removeItem(old);
+    }
+  }
+  const disk=device.cached||{};
+  const pc={key,name:disk.host||'电脑 '+(computers.size+1),info:{},frames:new OrbitSync(),session:device.cacheSession||'',
+    online:false,busy:false,last:disk.time||0,offline:!!disk.tasks?.length,error:'',rows:[],reads:new Map(),draft:{}};
+  pc.rows=(disk.tasks||[]).map(t=>localRow(pc,{...t,summary:'上次同步的状态'}));
+  computers.set(key,pc);
+  return pc;
+}
+function chooseComputer(key){
+  if(!computers.has(key))return;
+  if(target!==key){
+    const last=computers.get(target);
+    if(last)last.draft={text:drafts.get(''),model:modelDrafts.get(''),pictures:attachments.get(''),projectId};
+    const next=computers.get(key).draft;
+    for(const [map,value] of [[drafts,next.text],[modelDrafts,next.model],[attachments,next.pictures]]){
+      map.delete('');if(value)map.set('',value);
+    }
+    projectId=next.projectId||'';lastSubmit=null;target=key;
+  }
+  localStorage.setItem('orbit-target',target);
+}
+function combine(){
+  if(demo)return;
+  const pcs=[...computers.values()],tasks=pcs.flatMap(p=>p.rows);
+  const pc=computers.get(selected?tasks.find(t=>t.id===selected)?.computer:target);
+  data={...pc?.info,tasks};
+  online=!!pc?.online;offlineIndex=!!pc?.offline;problem=pc?.error||'';lastSync=pc?.last||0;
+  loading=pcs.some(p=>p.busy);
+}
+function dropComputer(pc){
+  if(!pc||computers.get(pc.key)!==pc)return;
+  if(current()?.computer===pc.key){selected='';checkedTask='';closePicker();closeSheet();page='home'}
+  computers.delete(pc.key);
+  for(const t of pc.rows){
+    for(const map of [drafts,modelDrafts,attachments,accepted])map.delete(t.id);
+  }
+  for(const key of Object.keys(localStorage)){
+    if(pc.key&&(key.startsWith('watch_'+pc.key+':')||key.startsWith('seen_'+pc.key+':')))localStorage.removeItem(key);
+  }
+  pc.frames.clear();pc.reads.clear();pc.rows=[];pc.session='';
+  localIntents.clear();consumed.clear();recentPhotos.clear();lastSubmit=null;preview=null;
+  if(scope===pc.key)scope='';
+  if(target===pc.key){
+    drafts.delete('');modelDrafts.delete('');attachments.delete('');projectId='';
+    target='';localStorage.removeItem('orbit-target');
+    if(computers.size)chooseComputer(computers.keys().next().value);
+  }
+  if(!computers.size){
+    epoch++;demo=true;online=false;offlineIndex=false;lastSync=0;problem='';page='connect';data=samples();
+  }else combine();
+}
+function resultKey(key){return 'seen_'+scoped(owner(),key)}
+function photoKey(key){return scoped(owner(),key)}
 const navIcons={
  tasks:'<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 9 1 1 2-2m3 1h4M7 15l1 1 2-2m3 1h4"/>',
  watch:'<path d="M6 4q0-1 1-1h10q1 0 1 1v17l-6-4-6 4z"/>',
@@ -96,7 +175,7 @@ const mark=t=>icon(({running:'work',approval:'input',stopped:'unknown'})[t.statu
 const watching=t=>localStorage.getItem('watch_'+t.id)==='1';
 const saveBtn=t=>`<button data-act="watch" data-id="${esc(t.id)}" class="save ${watching(t)?'picked':''}" aria-pressed="${watching(t)}" aria-label="${watching(t)?'取消关注':'关注'}">${icon(watching(t)?'saved':'watch',19)}</button>`;
 const routeName=()=>data.network==='Tailscale'?'Tailscale':data.network==='LAN'?'局域网':'电脑已连接';
-const demoPill=()=>`<button class="connection" data-act="connect"><i class="${demo?'yellow':online?'green':'red'}"></i>${demo?'演示模式':online?routeName():'已离线'}${icon('next',13)}</button>`;
+const demoPill=()=>multi()?`<button class="connection" data-act="connect">${[...computers.values()].filter(p=>p.online).length}/${computers.size} 台在线${icon('next',13)}</button>`:`<button class="connection" data-act="connect"><i class="${demo?'yellow':online?'green':'red'}"></i>${demo?'演示模式':online?routeName():'已离线'}${icon('next',13)}</button>`;
 const brand=()=>`<h1>连接</h1>`;
 const filters=[['全部',()=>true],['执行中',running],['已完成',t=>t.status==='done'&&!dormant(t)],['久未活跃',dormant],['待处理',needs]];
 const phases={ideas:'思路',execution:'执行',results:'结论'};
@@ -124,7 +203,7 @@ function zoom(url){
 }
 function bubble(m){
   const photos=(m.photos||[]).map((p,i)=>{
-    const src=recentPhotos.get(p.source||p.key);
+    const src=recentPhotos.get(photoKey(p.source||p.key));
     return `<button data-act="sentPhoto" data-id="${esc(p.key)}" data-source="${esc(p.source||p.key)}">${src?`<img alt="图片 ${i+1}" src="${esc(src)}">`:icon('photo',18)+' 图片 '+(i+1)}</button>`;
   }).join('');
   return `<div class="bubble ${m.role==='user'?'user':'reply'}">${photos?'<div class="sentPics">'+photos+'</div>':''}${esc(m.text)}</div>`;
@@ -435,7 +514,7 @@ async function media(action){
     $('#duration').textContent='准备录音';$('#levels').innerHTML='';
   }
   try{
-    const value=await call(action);
+    const value=await (action==='voice'&&!demo?remote(owner(),action):call(action));
     if(value.images)addPics(value.images);
     if(value.text){
       if(offered&&draft===$('#message')&&!draft.value&&current()?.detail&&offered.key===hintKey(current().detail)&&
@@ -455,11 +534,12 @@ function chatBody(t){
   if(!t){
     const tasks=[...data.tasks].sort((a,b)=>b.updated-a.updated).slice(0,3);
     return `<div class="welcome"><div><h1>有什么可以帮你？</h1>
+      ${multi()?`<button class="choose target" data-act="targets">${icon('pc',17)}<span>${esc(nameOf(owner()))}</span>${icon('down',16)}</button>`:''}
       <button class="choose" data-act="projects">${icon('folder',17)}<span>${esc(chosen()?.name||(projectId?'重新选择项目':'选择项目'))}</span>${icon('down',16)}</button>
       ${chosen()?'<p class="sub">将在此项目中工作，可修改项目文件</p>':''}
       </div></div>
       ${tasks.length?`<div class="recents"><div class="line"><h2>继续对话</h2><button data-act="home">全部任务 ${icon('next',14)}</button></div>
-      ${tasks.map(x=>`<button data-act="talk" data-id="${esc(x.id)}"><span class="${x.status}">${mark(x)}</span><span class="ellipsis">${esc(x.title)}</span><time>${age(x.updated)}</time></button>`).join('')}</div>`:''}`;
+      ${tasks.map(x=>`<button data-act="talk" data-id="${esc(x.id)}"><span class="${x.status}">${mark(x)}</span><span class="ellipsis">${multi()?esc(nameOf(computers.get(x.computer)))+' · ':''}${esc(x.title)}</span><time>${age(x.updated)}</time></button>`).join('')}</div>`:''}`;
   }
   const d=t.detail;
   if(!d)return t.pendingText?`<div class="bubble user">${esc(t.pendingText)}</div><p class="sub">正在同步新对话…</p>`:empty(data.detailError?'暂时无法读取对话':'正在同步对话…');
@@ -470,13 +550,13 @@ function chatBody(t){
     d.queue.map(q=>`<div class="bubble user">${esc(q)}<small>已排队</small></div>`).join('');
 }
 function renderChat(){
-  const t=current(),id=selected||'new';
+  const t=current(),id=selected||'new-'+target;
   const init=!$('#chatStream')||$('#chatStream').dataset.id!==id;
   if(init){
     $('#app').innerHTML=`<section class="chatPage"><header id="chatHead"></header><div id="chatWarning"></div><div id="chatStream" data-id="${esc(id)}"></div><div class="chatDock">${inputBar()}</div></section>`;
     drawPics();
   }
-  $('#chatHead').innerHTML=t?`${btn('back','back','返回')}<div class="grow"><h2 class="ellipsis">${esc(t.title)}</h2><div class="sub ellipsis">${esc(t.project)} · ${labels[t.status]}</div></div>${btn('progress','tasks','查看任务进度')}${btn('new','edit','新对话')}`:
+  $('#chatHead').innerHTML=t?`${btn('back','back','返回')}<div class="grow"><h2 class="ellipsis">${esc(t.title)}</h2><div class="sub ellipsis">${multi()?esc(nameOf(owner()))+' · ':''}${esc(t.project)} · ${labels[t.status]}</div></div>${btn('progress','tasks','查看任务进度')}${btn('new','edit','新对话')}`:
     `<div class="row"><h2 class="wordmark"><img src="orbit.svg" width="30" height="30" alt="">Orbit</h2>${demoPill()}</div>${btn('new','edit','新对话')}`;
   $('#chatWarning').innerHTML=warn();
   $('#nav').innerHTML=t?'':nav();
@@ -500,6 +580,10 @@ function toast(msg){
 }
 const empty=(title,body='')=>`<div class="empty">${icon('tasks',28)}<h3>${title}</h3><p>${body}</p></div>`;
 function warn(){
+  if(multi()&&!selected&&page!=='chat'){
+    const offline=[...computers.values()].filter(p=>!p.online&&p.error&&(!scope||p.key===scope));
+    return offline.length?`<button class="warning" data-act="refresh">${esc(offline.map(nameOf).join('、'))} 离线 · 显示上次状态 · 重试</button>`:'';
+  }
   if(current()?.detail?.cached)return `<button class="warning" data-act="refresh">缓存内容 · ${problem?'离线，点此重试':'正在核对电脑进度…'}</button>`;
   if(current()?.detail?.historyUnavailable)return '<button class="warning" data-act="refresh">部分对话暂未更新 · 重试</button>';
   if(offlineIndex)return `<button class="warning" data-act="refresh">上次同步 · ${age(lastSync)} · ${problem?'离线，点此重试':'正在更新'}</button>`;
@@ -523,16 +607,16 @@ function card(t,result=false){
   </div>`;
 }
 function pool(){
-  return data.tasks.filter(t=>page==='watching'?watching(t):page==='library'?(t.status==='done'||t.detail?.results?.length):true)
+  return data.tasks.filter(t=>!scope||scope===t.computer).filter(t=>page==='watching'?watching(t):page==='library'?(t.status==='done'||t.detail?.results?.length):true)
     .sort((a,b)=>pick(a)-pick(b)||b.updated-a.updated);
 }
 function groups(){
   const map=new Map();
   for(const t of pool()){
     if(page!=='library'&&!filters[filter][1](t))continue;
-    if(search&&!(t.title+t.project+t.summary).toLowerCase().includes(query.trim().toLowerCase()))continue;
+    if(search&&!(t.title+t.project+t.summary+nameOf(computers.get(t.computer))).toLowerCase().includes(query.trim().toLowerCase()))continue;
     const key=projectKey(t);
-    if(!map.has(key))map.set(key,{key,name:t.project,order:t.projectOrder??map.size,items:[],busy:0});
+    if(!map.has(key))map.set(key,{key,name:t.project,project:t.projectId??t.project,pc:computers.get(t.computer),order:t.projectOrder??map.size,items:[],busy:0});
     const group=map.get(key);
     group.items.push(t);
     if(running(t))group.busy++;
@@ -545,14 +629,14 @@ function list(){
   const sections=groups();
   if(!sections.length)return empty(loading?'正在同步…':problem&&!data.tasks.length?'暂时无法读取任务':page==='library'?'暂无可查看的成果':'没有符合条件的任务',search?'试试其他任务名或项目名':'');
   const allClosed=sections.every(g=>folded.has(g.key));
-  const projects=sections.filter(g=>g.key).length;
+  const projects=sections.filter(g=>g.project).length;
   const hint=page==='library'?'含往期成果':filter===3?'满 7 天无更新':filter===2?'近 7 天完成':filter===4?'需要你处理':query?'搜索结果':projects+' 个项目'+(projects<sections.length?' · 含未归入项目的任务':'');
   return `<div class="overview"><span>${hint}</span><button data-act="foldAll">${allClosed?'全部展开':'全部收起'}</button></div>`+
     sections.map(g=>{
       const open=!folded.has(g.key);
       return `<section class="project">
         <h2><button class="group" data-act="fold" data-id="${esc(g.key)}" aria-expanded="${open}">
-        ${icon(g.key?'folder':'chat',18)}<strong>${esc(g.name)}</strong><span class="count">${g.items.length}</span>
+        ${icon(g.project?'folder':'chat',18)}<strong>${esc(g.name)}</strong>${multi()?'<small class="origin">'+esc(nameOf(g.pc))+'</small>':''}<span class="count">${g.items.length}</span>
         <span class="grow"></span>${g.busy?`<span class="working">${g.busy} 执行中</span>`:''}${icon('next',15)}</button></h2>
         ${open?g.items.map(t=>card(t,page==='library')).join(''):''}
       </section>`;
@@ -567,7 +651,7 @@ function tabs(){
 function home(){
   const title=page==='watching'?'关注':page==='library'?'成果':'任务';
   return `<header class="listHead"><div class="row"><h1>${title}</h1>${demoPill()}</div><div class="row tools">${btn('search',search?'close':'search',search?'关闭搜索':'搜索任务')}${btn('refresh','refresh','刷新')}</div></header>
-    <div id="warnings">${warn()}</div>
+    ${machineTabs()}<div id="warnings">${warn()}</div>
     ${search?'<input id="q" type="search" value="'+esc(query)+'" placeholder="搜索任务或项目" autocomplete="off">':''}
     <div id="counts">${tabs()}</div>
     <div id="list">${list()}</div>`;
@@ -614,22 +698,46 @@ async function updateAction(action){
   }catch(e){updateMessage=e.message}
   finally{updateStep='';paintUpdate()}
 }
+function machineLine(pc){
+  const state=pc.online?(pc.info.network==='Tailscale'?'Tailscale':'已连接'):pc.error?'离线':'连接中';
+  const count=pc.rows.filter(running).length;
+  return state+' · '+pc.rows.length+' 个任务'+(pc.online&&count?' · '+count+' 执行中':!pc.online&&pc.last?' · '+age(pc.last)+'更新':'');
+}
+function machinesList(act){
+  return `<div class="projectPicker machines">${[...computers.values()].map(pc=>`<button data-act="${act}" data-id="${esc(pc.key)}">
+    <i class="pcDot ${pc.online?'ok':pc.error?'off':''}"></i><span class="grow">${esc(nameOf(pc))}<small>${esc(machineLine(pc))}</small></span>
+    ${act==='setTarget'?(target===pc.key?icon('check',18):''):icon('next',18)}</button>`).join('')}</div>`;
+}
+function machineTabs(){
+  if(!multi())return '';
+  return `<div class="machineTabs"><button data-act="scope" data-id="" aria-pressed="${!scope}">全部电脑</button>${[...computers.values()].map(pc=>`<button data-act="scope" data-id="${esc(pc.key)}" aria-pressed="${scope===pc.key}"><i class="pcDot ${pc.online?'ok':pc.error?'off':''}"></i><span>${esc(nameOf(pc))}</span></button>`).join('')}</div>`;
+}
+function manageComputer(pc){
+  if(!pc)return;
+  manage=pc.key;modal='computer';
+  sheet(nameOf(pc),`<p class="sub">${esc(machineLine(pc))} · ${pc.info.allLocal?'本机全部账号':'当前账号'}</p>
+    ${pc.error?`<p class="help">${esc(pc.error)}</p>`:''}
+    <button class="primary" data-act="startOn" data-id="${esc(pc.key)}">在这台电脑上新建对话</button>
+    <button class="plain" data-act="onlyPC" data-id="${esc(pc.key)}">查看这台电脑的任务</button>
+    <button class="plain" data-act="tail" data-id="${esc(pc.key)}">设置 Tailscale 地址</button>
+    <button class="plain" data-act="clearCache" data-id="${esc(pc.key)}">清除这台电脑的对话缓存</button>
+    <button class="plain muted" data-act="forget" data-id="${esc(pc.key)}">移除这台电脑</button>`);
+}
 function connection(){
-  return `<header>${brand()}<span class="sub">Orbit 0.8.0</span></header><h1 class="title">连接电脑</h1>
-
-    <section class="panel"><div class="row"><span class="glyph code">${icon('pc',24)}</span><div><h3>${demo?'连接桌面 Codex':esc(data.host||'已配对的电脑')}</h3>
-    <span class="sub">${demo?'当前展示的是演示任务':online?routeName()+' · '+(data.shared?'共享服务':'独立连接')+' · '+clock(lastSync)+' 同步':'暂时离线 · 保留上次画面'}</span></div></div>
-    ${demo?`<ol><li>电脑和手机连接同一可信 Wi-Fi 或私有 VPN。</li><li>在 Windows 电脑双击 <b>Start-Orbit.cmd</b>，保持命令窗口开启。</li><li>扫描电脑配对页上的二维码。只扫描你自己电脑生成的码。</li></ol>
-    <button class="primary" data-act="scan">${icon('scan')} 扫描电脑配对码</button>
-    <button class="plain" data-act="manual">粘贴配对串</button>`:
-    `<p>${data.tasks.length} 个任务 · ${data.allLocal?'本机桌面，含不同账号创建的任务':'当前账号'}<br>${data.shared?'运行中的任务支持即时指引，具体以每个任务的可用操作为准。':'桌面正在执行的任务可排队补充。最近活跃仅代表十分钟内有更新。'}</p>
-    <button data-act="refresh" class="primary">${icon('refresh',18)} 立即同步</button>
-    <button class="plain" data-act="tail">设置 Tailscale 地址</button>
-    <button class="plain" data-act="clearCache">清除对话缓存</button>
-    <button class="plain muted" data-act="forget">清除本机配对</button>`}</section>
+  return `<header>${brand()}<span class="sub">Orbit 0.9.0</span></header><h1 class="title">${demo?'连接电脑':'我的电脑'}</h1>
+    ${!demo?`<section class="panel pcPanel">${machinesList('manage')}
+      <button data-act="refresh" class="plain">${icon('refresh',18)} 同步全部电脑</button>
+      ${!multi()?`<button class="plain" data-act="tail" data-id="${esc(target)}">设置 Tailscale 地址</button>
+      <button class="plain" data-act="clearCache" data-id="${esc(target)}">清除对话缓存</button>
+      <button class="plain muted" data-act="forget" data-id="${esc(target)}">移除这台电脑</button>`:''}
+    </section>`:''}
+    <section class="panel"><h3>${demo?'连接桌面 Codex':'添加电脑'}</h3>
+    <p>在 Windows 电脑上启动 Orbit，使用同一 Tailscale 网络或可信 Wi-Fi。每台电脑单独扫码，原有连接会保留。</p>
+    <button class="primary" data-act="scan">${icon('scan')} ${demo?'扫描电脑配对码':'扫码添加电脑'}</button>
+    <button class="plain" data-act="manual">粘贴配对串</button></section>
     ${warn()}<button class="panel setting" data-act="slow">${icon('battery',24)}<div class="grow"><h3>省电同步</h3><div class="sub">${slow()?'前台每 30 秒刷新':'前台每 5–15 秒刷新'}，后台暂停</div></div><span class="toggle ${slow()?'yes':''}"></span></button>
     <div id="updates">${updateCard()}</div>
-    <div class="fine">${offlineSpeech?'普通话听写由手机离线完成，录音不会传给电脑。':'语音输入交给配对电脑转写。'}每次最长 60 秒。手机加密保存任务索引和最近 24 个任务的对话、记录与预览，最多 12 MB。清除配对会移除这些内容。${edge?'手机会在已完成的对话里离线判断下一步。点建议、按 Tab 或点麦克风说“采用建议”可填入草稿。':''}<br>电脑任务支持图片，电脑需保持唤醒和联网。已完成显示近 7 天的结果，更早的任务归入久未活跃。</div>`;
+    <div class="fine">${offlineSpeech?'普通话听写由手机离线完成，录音不会传给电脑。':'语音输入交给目标电脑转写。'}每次最长 60 秒。每台电脑单独加密保存任务索引和最近 24 段对话，每台最多 12 MB。移除电脑会清除它的缓存。${edge?'手机会在已完成的对话里离线判断下一步。':''}<br>电脑需保持唤醒和联网。离线时可以查看缓存，指引不会转发到其他电脑。</div>`;
 }
 function events(d,t){
   const entries=d.timeline.filter(i=>tab==='ideas'?['agent','plan','user'].includes(i.type):['file','tool'].includes(i.type));
@@ -680,7 +788,7 @@ function detail(){
     <span>${index+1} / ${jumpList.length}</span>
     <button aria-label="下一个任务" data-act="next" ${index>=jumpList.length-1?'disabled':''}>${icon('next')}</button>
     </div><div class="row tools">${btn('refresh','refresh','刷新')}${saveBtn(t)}</div></header>
-    ${warn()}<div class="tasksub">${status(t.status)}<span class="sub">${dormant(t)?'久未活跃 · ':''}${esc(t.project)} · ${age(t.updated)}${demo?' · 演示':''}</span></div><h1 class="tasktitle">${esc(t.title)}</h1>
+    ${warn()}<div class="tasksub">${status(t.status)}<span class="sub">${dormant(t)?'久未活跃 · ':''}${multi()?esc(nameOf(owner()))+' · ':''}${esc(t.project)} · ${age(t.updated)}${demo?' · 演示':''}</span></div><h1 class="tasktitle">${esc(t.title)}</h1>
     <div class="tabs">${Object.keys(phases).map((phase,i)=>`<button data-act="phase" data-id="${phase}" aria-pressed="${phase===tab}" class="${phase===tab?'active':''}">${phases[phase]}<b>${count[i]??''}</b></button>`).join('')}</div>
     ${d?events(d,t):empty(problem||data.detailError?'详情暂时无法读取':'正在读取…',data.detailError?'其他任务仍可查看，稍后将自动重试。':'')}`;
 }
@@ -695,8 +803,9 @@ function showTask(id,keep=false){
   historyOpen=false;render();window.scrollTo(0,0);sync();
 }
 function render(){
+  combine();
   const scroll=window.scrollY;
-  if(selected&&!current())selected='';
+  if(selected&&!current()){selected='';combine()}
   if(selected&&!current()?.detail)restoreThread(selected);
   $('#app').classList.toggle('chatApp',page==='chat');
   if(page==='chat'){renderChat();return}
@@ -732,7 +841,7 @@ function compose(){
   modal='compose';sheetRevision=current().detail.revision;
   const d=current().detail;
   mode=d.actions.includes('continue')?'continue':modelDrafts.has(selected)&&d.queueModel?'queue':d.actions.includes('steer')?'steer':d.actions[0];
-  sheet('发送指引',`<div class="sub">${esc(current().title)}</div><div class="filters modes">${d.actions.map(a=>`<button data-act="mode" data-id="${a}" class="${a===mode?'active':''}">${modeNames[a]}</button>`).join('')}</div>
+  sheet('发送指引',`<div class="sub">${multi()?esc(nameOf(owner()))+' · ':''}${esc(current().title)}</div><div class="filters modes">${d.actions.map(a=>`<button data-act="mode" data-id="${a}" class="${a===mode?'active':''}">${modeNames[a]}</button>`).join('')}</div>
   <p class="help" id="help">${modes[mode]}</p>
   ${inputBar()}
   <div class="quick"><button data-act="quick" data-id="先给我看预览，再继续。">先看预览</button><button data-act="quick" data-id="请补充测试，并列出未通过的项目。">补充测试</button></div>
@@ -743,32 +852,27 @@ function plan(){
   clearTimeout(timer);
   if(!demo&&!paused)timer=setTimeout(()=>sync(),slow()?30000:selected||data.tasks.some(live)?5000:15000);
 }
-const frames=new OrbitSync(),reads=new Map();
-let cacheSession='',cacheNotice=false;
-function resetFrames(){
-  frames.clear();reads.clear();cacheSession='';cacheNotice=false;
-}
 function restoreThread(id){
-  if(!id||demo||!cacheSession||!current()||current().detail&&!current().detail.cached)return;
-  const cached=frames.cached(id);
+  const pc=owner(),raw=current()?.rawId;
+  if(!id||demo||!pc?.session||!raw||current().detail&&!current().detail.cached)return;
+  const cached=pc.frames.cached(raw);
   if(cached){if(!current().detail)current().detail=cached;return}
-  if(reads.has(id))return reads.get(id);
-  const session=cacheSession;
-  const job=call('cacheRead',{session,id}).then(saved=>{
-    if(cacheSession!==session||selected!==id||!current()||current().detail||!saved.ok)return;
-    frames.restore(id,saved);
-    const d=frames.cached(id);
+  if(pc.reads.has(raw))return pc.reads.get(raw);
+  const job=remote(pc,'cacheRead',{session:pc.session,id:raw}).then(saved=>{
+    if(owner()!==pc||selected!==id||!current()||current().detail||!saved.ok)return;
+    pc.frames.restore(raw,saved);
+    const d=pc.frames.cached(raw);
     if(d){current().detail=d;if(!modal&&!mediaBusy)render()}
-  }).catch(()=>{}).finally(()=>{if(reads.get(id)===job)reads.delete(id)});
-  reads.set(id,job);
+  }).catch(()=>{}).finally(()=>{if(pc.reads.get(raw)===job)pc.reads.delete(raw)});
+  pc.reads.set(raw,job);
   return job;
 }
-function persistDelta(id,patch,snap){
-  if(!cacheSession)return;
-  const args={session:cacheSession};
-  if(patch.sections.tasks)args.tasks=snap.tasks.map(({id,title,project,projectId,projectOrder,updated,status})=>({id,title,project,projectId,projectOrder,updated,status}));
-  if(id&&patch.hasDetail&&['timeline','results','messages'].some(k=>patch.sections[k]))args.thread=frames.disk(id);
-  if(args.tasks||args.thread)call('cacheWrite',args).catch(()=>{
+function persistDelta(pc,id,patch,snap){
+  if(!pc.session)return;
+  const args={session:pc.session,host:snap.host};
+  if(patch.sections.tasks||pc.info.host!==snap.host)args.tasks=snap.tasks.map(({id,title,project,projectId,projectOrder,updated,status})=>({id,title,project,projectId,projectOrder,updated,status}));
+  if(id&&patch.hasDetail&&['timeline','results','messages'].some(k=>patch.sections[k]))args.thread=pc.frames.disk(id);
+  if(args.tasks||args.thread)remote(pc,'cacheWrite',args).catch(()=>{
     if(!cacheNotice){cacheNotice=true;toast('本次未能保存离线缓存，仍可在线使用')}
   });
 }
@@ -786,57 +890,72 @@ function refreshBubbles(stream,html,init,nearEnd){
   for(let i=first;i<a;i++)stream.insertBefore(after[i],before[b]||null);
   if(anchor?.isConnected)stream.scrollTop+=anchor.getBoundingClientRect().top-offset;
 }
-let refreshAgain=false;
 const blockingSheet=()=>!!picker||modal&&(modal!=='compose'||(!modelDrafts.has(selected)&&($('#message')?.value||pictures().length)));
-async function sync(force=false){
+function sync(force=false){
   if(demo){if(force)toast('当前是演示任务，请在「连接」配对电脑');return;}
-  if(loading||paused||blockingSheet()||sending||mediaBusy){
-    if(force&&loading){refreshAgain=true;toast('同步中…')}
-    plan();return;
+  if(paused||blockingSheet()||sending||mediaBusy||connecting){plan();return}
+  combine();
+  // An unreachable computer must not hold up the others. Only the selected
+  // computer receives the conversation id, history cursor and model request.
+  const list=selected?[owner()].filter(Boolean):[...computers.values()];
+  plan();
+  const jobs=list.map(pc=>poll(pc,force));
+  return jobs[list.indexOf(owner())];
+}
+async function poll(pc,force){
+  const id=selected,raw=id?current()?.rawId:'',chat=page==='chat',token=epoch;
+  if(id&&(!raw||owner()!==pc))return;
+  const context=JSON.stringify([raw,chat]);
+  if(pc.busy){
+    if(force||pc.context!==context||pc.sequence!==pc.started)pc.repeat=true;
+    return;
   }
-  const id=selected,token=epoch,chat=page==='chat';
+  pc.busy=true;pc.context=context;pc.started=pc.sequence;loading=true;
   let repaint=true;
-  loading=true;
+  const removed=()=>epoch!==token||computers.get(pc.key)!==pc;
+  const outdated=()=>removed()||pc.started!==pc.sequence||id!==selected||blockingSheet()||sending||mediaBusy||connecting||chat!==(page==='chat');
   try{
     if(id)await restoreThread(id);
-    const outdated=()=>epoch!==token||id!==selected||blockingSheet()||sending||mediaBusy||chat!==(page==='chat');
     if(outdated())return;
-    const args={id,version:data.version,force,chat,withModels:true,incremental:1,since:frames.since(id)};
-    let next=await call('sync',args);
+    const args={id:raw,version:pc.info.version,force,chat,withModels:true,incremental:1,since:pc.frames.since(raw)};
+    let next=await remote(pc,'sync',args);
     if(outdated())return;
     if(next.patch){
-      if(next.version===data.version&&!Object.keys(next.patch.sections).length&&(!id||current()?.detail&&!current().detail.cached)){
+      if(next.version===pc.info.version&&!Object.keys(next.patch.sections).length&&(!id||current()?.detail&&!current().detail.cached)){
         next={unchanged:true,network:next.network,routeDiscovered:next.routeDiscovered};
       }else{
         let merged;
-        try{merged=frames.apply(next,id)}
+        try{merged=pc.frames.apply(next,raw)}
         catch{
-          next=await call('sync',{...args,since:{},force:true,version:''});
+          next=await remote(pc,'sync',{...args,since:{},force:true,version:''});
           if(outdated())return;
-          merged=frames.apply(next,id);
+          merged=pc.frames.apply(next,raw);
         }
-        persistDelta(id,next.patch,merged);
+        persistDelta(pc,raw,next.patch,merged);
         next=merged;
       }
     }
-    if(epoch!==token||id!==selected||blockingSheet()||sending||mediaBusy||chat!==(page==='chat'))return;
-    checkedTask=id;
-    const pathChanged=data.network!==next.network;
+    if(outdated())return;
+    if(id)checkedTask=id;
+    const pathChanged=pc.info.network!==next.network;
     if(!next.unchanged){
-      const previous=new Map(data.tasks.map(t=>[t.id,t]));
-      for(const t of next.tasks){
+      const previous=new Map(pc.rows.map(t=>[t.id,t]));
+      const rows=next.tasks.map(row=>localRow(pc,row));
+      for(const t of rows){
         const last=previous.get(t.id);
         if((running(t)||needs(t))&&last?.status!==t.status)folded.delete(projectKey(t));
         if(t.id===id){
           if(next.detail)t.detail=next.detail;
-          else if(next.detailError)t.detail=frames.cached(id);
+          else if(next.detailError)t.detail=pc.frames.cached(raw);
         }
         else if(last?.updated===t.updated&&last.status===t.status&&last.detail)t.detail=last.detail;
       }
-      if(selected&&current()?.waitingUntil>Date.now()&&!next.tasks.some(t=>t.id===selected)){next.tasks.unshift(current());next.version='';}
-      data=next;
+      if(id&&current()?.waitingUntil>Date.now()&&!rows.some(t=>t.id===id)){rows.unshift(current());next.version='';}
+      pc.rows=rows;
+      pc.info={...next,tasks:undefined,detail:undefined};
+      combine();
       const preselected=modelDrafts.get(id);
-      if(preselected&&preselected.revision===next.detail?.revision&&next.detail.actions.includes('continue')&&sendMode()==='queue'){
+      if(id&&preselected&&preselected.revision===next.detail?.revision&&next.detail.actions.includes('continue')&&sendMode()==='queue'){
         if(modal==='compose'&&!$('.modes [data-id="continue"]')){
           const extra=document.createElement('button');extra.dataset.act='mode';extra.dataset.id='continue';
           extra.textContent=modeNames.continue;$('.modes').appendChild(extra);
@@ -847,28 +966,34 @@ async function sync(force=false){
         closeSheet();toast('任务状态已变，请重新选择发送方式');
       }
       if(selected&&!current()){toast('此任务已不在同步范围内');selected=''}
-      jumpList=jumpList.filter(key=>next.tasks.some(t=>t.id===key));
+      jumpList=jumpList.filter(key=>data.tasks.some(t=>t.id===key));
       if(selected&&!pinnedTab&&current()&&next.detail&&!modal){tab=defaultTab(current());pinnedTab=true;}
-    }else if(!pathChanged&&online&&!force&&page!=='connect'&&Math.floor(lastSync/60)===Math.floor(Date.now()/60000)){
+    }else if(!pathChanged&&pc.online&&!force&&page!=='connect'&&Math.floor(pc.last/60)===Math.floor(Date.now()/60000)){
       repaint=false;
     }
-    data.network=next.network;
+    if(next.host)pc.name=next.host;
+    pc.info.network=next.network;
     if(next.routeDiscovered)setTimeout(()=>sync(),120);
-    online=true;offlineIndex=false;problem='';lastSync=Date.now()/1000;
-    if(force)toast('已同步 '+data.tasks.length+' 个任务');
-  }catch(err){if(epoch===token){
-    online=false;problem=err.message;
-    if(err.revoked){closePicker();resetFrames();if(modal==='compose')closeSheet();offlineIndex=false;selected='';lastSync=0;data={tasks:[]};drafts.clear();modelDrafts.clear();accepted.clear();localIntents.clear();consumed.clear();attachments.clear();recentPhotos.clear();lastSubmit=null}
-  }}
-  finally{
-    loading=false;
-    if(epoch===token&&(id!==selected||refreshAgain||chat!==(page==='chat'))){
-      const again=refreshAgain;refreshAgain=false;
-      if(id&&!selected&&!modal)render();
-      sync(again);return;
+    pc.online=true;pc.offline=false;pc.error='';pc.last=Date.now()/1000;
+    if(force&&(!multi()||selected))toast('已同步 '+pc.rows.length+' 个任务');
+  }catch(err){
+    if(!removed()){
+      pc.online=false;pc.error=err.message;
+      pc.offline=!!pc.last&&!pc.info.version;
+      if(owner()===pc)checkedTask='';
+      if(err.revoked){const name=nameOf(pc);dropComputer(pc);toast(name+' 配对已解除')}
     }
-    if(repaint&&!modal)render();
-    else if($('#message')){renderPrefs();growInput()}
+  }finally{
+    pc.busy=false;
+    const again=pc.repeat;pc.repeat=false;
+    combine();
+    if(!paused&&!sending&&!mediaBusy&&!connecting&&!picker){
+      if(repaint&&!modal)render();
+      else if($('#message')){renderPrefs();growInput()}
+    }
+    if(!removed()&&(again||id!==selected||chat!==(page==='chat'))&&(!selected||owner()===pc)&&!blockingSheet()&&!sending&&!mediaBusy&&!connecting&&!paused){
+      poll(pc,!!again);
+    }
     plan();
   }
 }
@@ -877,10 +1002,16 @@ async function pair(scan){
   connecting=true;toast('正在连接电脑…');
   try {
     const paired=await call(scan?'scan':'pair',scan?{}:{code:$('#code').value.trim()});
-    resetFrames();cacheSession=paired.cacheSession||'';
-    connecting=false;closeSheet();epoch++;demo=false;online=false;problem='';drafts.clear();modelDrafts.clear();accepted.clear();localIntents.clear();consumed.clear();attachments.clear();recentPhotos.clear();projectId='';lastSubmit=null;data={tasks:[]};page='chat';filter=0;search=false;query='';
+    connecting=false;closeSheet();
+    if(demo){
+      epoch++;drafts.clear();modelDrafts.clear();accepted.clear();localIntents.clear();consumed.clear();attachments.clear();recentPhotos.clear();projectId='';lastSubmit=null;
+      data={tasks:[]};demo=false;
+    }
+    const pc=addComputer(paired.device||paired);
+    if(computers.size===1)chooseComputer(pc.key);
+    selected='';page=multi()?'home':'chat';filter=0;search=false;query='';scope='';
     render();window.scrollTo(0,0);toast('配对成功，正在读取任务');await sync(true);
-  }catch(e){toast(e.message);}finally{connecting=false;}
+  }catch(e){toast(e.message)}finally{connecting=false}
 }
 function uuid(){
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{
@@ -907,9 +1038,11 @@ async function submit(branch=false){
   if(branch&&(!pick||!d?.branchModel))return toast('任务已变化，请刷新后再确认');
   if(pick&&!editable&&!branch)return pendingChoice();
   if(pick&&images.length&&!model.images)return toast('该模型不支持图片，请切换模型');
-  const body={id:selected,mode:branch?'branch':action,text,images,revision,projectId:selected?'':projectId};
+  const pc=owner();
+  if(!demo&&(!pc?.online||selected&&t?.computer!==pc.key))return toast('来源电脑不可用，请重试');
+  const body={id:t?.rawId||selected,mode:branch?'branch':action,text,images,revision,projectId:selected?'':projectId};
   if(pick){body.model=pick.model;if(pick.effort)body.effort=pick.effort}
-  const key=JSON.stringify(body);
+  const key=JSON.stringify([pc?.key,body]);
   const nonce=lastSubmit?.key===key?lastSubmit.nonce:uuid();
   lastSubmit={key,nonce};
   sending=true;growInput();hideMenu();
@@ -923,9 +1056,12 @@ async function submit(branch=false){
         t.status='running';t.stage='user';t.updated=Math.floor(Date.now()/1000);t.summary='模拟指引已记录，打开任务查看。';
         d.timeline.unshift({type:'user',text:display,time:t.updated});d.actions=['steer','queue'];
       }
-    }else reply=await call('send',{...body,nonce});
+    }else{
+      pc.sequence=(pc.sequence||0)+1;
+      reply=await remote(pc,'send',{...body,nonce});
+    }
     if((!selected||branch)&&!reply.id)throw Error('未确认新任务，请在任务列表检查');
-    images.forEach((src,i)=>retainPhoto(nonce+':'+i,src));
+    images.forEach((src,i)=>retainPhoto(photoKey(nonce+':'+i),src));
     accepted.delete(selected);
     modelDrafts.delete(selected);
     if(d&&!branch)consumed.add(hintKey(d));
@@ -934,7 +1070,12 @@ async function submit(branch=false){
       const row={id:reply.id,title:reply.title||text.slice(0,60)||'图片对话',projectId:branch?t.projectId:projectId,project:branch?t.project:chosen()?.name||'未归入项目',updated:Math.floor(Date.now()/1000),status:'running',summary:display.slice(0,90),pendingText:display};
       row.waitingUntil=Date.now()+12000;
       if(demo)row.detail={revision:reply.id,actions:['steer','queue'],timeline:[{type:'user',text:display}],results:[],queue:[]};
-      data.tasks.unshift(row);selected=reply.id;projectId='';chatSource='';
+      if(demo)data.tasks.unshift(row);
+      else{
+        pc.rows=pc.rows.filter(t=>t.rawId!==reply.id);pc.rows.unshift(localRow(pc,row));
+        pc.info.version='';
+      }
+      selected=scoped(pc,reply.id);projectId='';chatSource='';checkedTask='';
     }else{
       $('#message').value='';
       if(page==='chat')drawPics();
@@ -960,7 +1101,7 @@ window.backOrbit=()=>{
   if(modal){closeSheet();return true;}
   if(returnToChat&&selected){returnToChat=false;page='chat';render();sync();return true}
   if(selected&&page==='chat'&&chatSource){page=chatSource;chatSource='';render();sync();return true}
-  if(selected){selected='';render();window.scrollTo(0,resumeScroll);plan();return true}
+  if(selected){selected='';render();window.scrollTo(0,resumeScroll);sync();return true}
   if(search&&page!=='connect'){search=false;query='';render();return true;}
   if(page!=='chat'){page=page==='home'?'chat':'home';render();window.scrollTo(0,0);return true;}
   return false;
@@ -1003,7 +1144,7 @@ document.addEventListener('click',e=>{
     case 'back':return window.backOrbit();
     case 'acceptSuggestion':return acceptSuggestion();
     case 'chat':case 'home':case 'watching':case 'connect':case 'library':
-      page=act;selected='';filter=0;query='';search=false;chatSource='';returnToChat=false;folded.clear();render();window.scrollTo(0,0);return;
+      page=act;selected='';filter=0;query='';search=false;chatSource='';returnToChat=false;folded.clear();render();window.scrollTo(0,0);return sync();
     case 'talk':return talk(id||selected);
     case 'new':
       if(page==='chat'&&!selected){$('#message').focus();return}
@@ -1031,10 +1172,10 @@ document.addEventListener('click',e=>{
     case 'remove':pictures().splice(Number(id),1);drawPics();return;
     case 'zoom':return zoom(pictures()[Number(id)]);
     case 'sentPhoto':{
-      const key=b.dataset.source,thread=selected;
+      const key=photoKey(b.dataset.source),thread=selected;
       if(recentPhotos.has(key))return zoom(recentPhotos.get(key));
       b.disabled=true;
-      call('photo',{id:thread,key:id}).then(r=>{
+      remote(owner(),'photo',{id:current().rawId,key:id}).then(r=>{
         if(thread!==selected||page!=='chat'||modal||$('#zoom'))return;
         retainPhoto(key,r.url);zoom(r.url);render();
       }).catch(e=>toast(e.message)).finally(()=>{b.disabled=false});
@@ -1042,15 +1183,26 @@ document.addEventListener('click',e=>{
     }
     case 'unzoom':$('#zoom')?.remove();return;
     case 'otaCheck':case 'otaDownload':case 'otaInstall':case 'otaCancel':return updateAction(act);
-    case 'clearCache':
-      if(!cacheSession)return toast('请先连接电脑');
-      return call('cacheClear',{session:cacheSession}).then(()=>{
-        for(const t of data.tasks)delete t.detail;
-        delete data.detail;data.version='';frames.clear();recentPhotos.clear();
+    case 'targets':modal='targets';return sheet('选择工作电脑',machinesList('setTarget')+'<p class="help">每台电脑单独保留草稿、项目和模型。已创建的对话始终由原电脑处理。</p>');
+    case 'startOn':case 'setTarget':
+      if(!computers.has(id))return;
+      closeSheet();chooseComputer(id);selected='';page='chat';checkedTask='';pickedMode='';scope='';render();window.scrollTo(0,0);return sync();
+    case 'manage':return manageComputer(computers.get(id));
+    case 'onlyPC':closeSheet();page='home';filter=0;search=false;query='';
+    case 'scope':scope=id;folded.clear();render();window.scrollTo(0,0);return sync();
+    case 'clearCache':{
+      const pc=computers.get(id);
+      if(!pc?.session)return toast('请先连接电脑');
+      closeSheet();
+      return remote(pc,'cacheClear',{session:pc.session}).then(r=>{
+        if(r.ok===false)return toast('缓存已变化，请重试');
+        for(const t of pc.rows)delete t.detail;
+        pc.info.version='';pc.frames.clear();recentPhotos.clear();
         toast('对话缓存已清除，保留任务索引和配对');
       }).catch(e=>toast(e.message));
+    }
     case 'refresh':return sync(true);
-    case 'filter':filter=Number(id);folded.clear();render();window.scrollTo(0,0);return;
+    case 'filter':filter=Number(id);folded.clear();render();window.scrollTo(0,0);return sync();
     case 'fold':{
       const top=b.getBoundingClientRect().top;
       if(folded.has(id))folded.delete(id);else folded.add(id);
@@ -1077,7 +1229,7 @@ document.addEventListener('click',e=>{
     }
     case 'view':return view(current().detail.results[Number(id)]);
     case 'review':
-      if(seen(preview))localStorage.removeItem('seen_'+preview.key);else localStorage.setItem('seen_'+preview.key,'1');
+      if(seen(preview))localStorage.removeItem(resultKey(preview.key));else localStorage.setItem(resultKey(preview.key),'1');
       closeSheet();render();toast('已更新手机上的核对标记');return;
     case 'compose':return compose();
     case 'mode':
@@ -1088,32 +1240,40 @@ document.addEventListener('click',e=>{
     case 'close':return closeSheet();
     case 'slow':localStorage.setItem('slow',slow()?'no':'yes');render();plan();return;
     case 'scan':return pair(true);
-    case 'tail':modal='tail';return sheet('Tailscale 连接','<p class="help">输入电脑的 Tailscale IPv4 地址。验证原配对证书后优先使用此地址，无法连接时仍可通过局域网同步。</p><input id="tailip" type="text" maxlength="15" placeholder="100.x.x.x" autocomplete="off" autocorrect="off" spellcheck="false"><button class="primary" data-act="verifyTail">验证并连接</button>');
+    case 'tail':manage=id;modal='tail';return sheet('Tailscale 连接','<p class="help">输入电脑的 Tailscale IPv4 地址。验证原配对证书后优先使用此地址，无法连接时仍可通过局域网同步。</p><input id="tailip" type="text" maxlength="15" placeholder="100.x.x.x" autocomplete="off" autocorrect="off" spellcheck="false"><button class="primary" data-act="verifyTail">验证并连接</button>');
     case 'verifyTail':{
       const address=$('#tailip').value.trim();
       connecting=true;b.disabled=true;b.textContent='正在验证…';
-      call('tail',{address}).then(()=>{
+      remote(computers.get(manage),'tail',{address}).then(()=>{
         connecting=false;closeSheet();toast('已验证 Tailscale 连接');sync(true);
       }).catch(e=>{connecting=false;b.disabled=false;b.textContent='验证并连接';toast(e.message)});
       return;
     }
     case 'manual':modal='manual';return sheet('粘贴配对串','<p class="help">在电脑配对页展开“无法扫码”，只粘贴自己电脑上的完整配对串。</p><textarea id="code" rows="4" maxlength="200" placeholder="orbit1|…" autocomplete="off"></textarea><button class="primary" data-act="pair">连接电脑</button>');
     case 'pair':return pair(false);
-    case 'forget':modal='forget';return sheet('清除本机配对？','<p class="intro">这会清除手机上的凭据和标记。请同时在电脑配对页解除绑定，旧凭据才会失效。</p><button data-act="reset" class="primary">清除并返回演示</button>');
-    case 'reset':call('forget').then(()=>{resetFrames();epoch++;localStorage.clear();drafts.clear();modelDrafts.clear();accepted.clear();localIntents.clear();consumed.clear();attachments.clear();recentPhotos.clear();projectId='';lastSubmit=null;preview=null;demo=true;online=false;lastSync=0;page='chat';filter=0;search=false;query='';problem='';data=samples();closeSheet();render();plan();}).catch(e=>toast(e.message));return;
+    case 'forget':{
+      const pc=computers.get(id);
+      if(!pc)return;
+      manage=id;modal='forget';
+      return sheet('移除 '+nameOf(pc)+'？','<p class="intro">只清除这台电脑在手机上的配对、草稿和缓存。电脑上的 Codex 任务不会删除。请在该电脑的配对页解除绑定，使旧凭据失效。</p><button data-act="reset" class="primary">确认移除</button>');
+    }
+    case 'reset':{
+      const pc=computers.get(manage);connecting=true;
+      return remote(pc,'forget').then(()=>{
+        connecting=false;closeSheet();dropComputer(pc);if(demo)page='chat';render();plan();
+      }).catch(e=>{connecting=false;toast(e.message)});
+    }
   }
 });
 (async()=>{
   if(native){
     try{
       const state=await call('state');
-      cacheSession=state.cacheSession||'';
       edge=!!state.edge;offlineSpeech=!!state.offlineSpeech;
       if(state.paired){
-        if(state.cached?.tasks?.length){
-          offlineIndex=true;lastSync=state.cached.time;
-          data={tasks:state.cached.tasks.map(t=>({...t,summary:'上次同步的状态'}))};
-        }
+        for(const device of state.devices||[state])addComputer(device);
+        const saved=localStorage.getItem('orbit-target');
+        chooseComputer(computers.has(saved)?saved:computers.has('primary')?'primary':computers.keys().next().value);
         demo=false;render();sync();return;
       }
     }catch(e){toast(e.message);}
