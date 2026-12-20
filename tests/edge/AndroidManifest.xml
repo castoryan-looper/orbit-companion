@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.orbit.sandbox.edgecheck" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="32"/>
+    <instrumentation android:name="com.orbit.companion.EdgeCheck" android:targetPackage="com.orbit.sandbox.edgecheck"/>
+    <application android:allowBackup="false" android:label="Orbit inference test"/>
+</manifest>

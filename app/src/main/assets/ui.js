@@ -1,0 +1,1040 @@
+(()=>{
+'use strict';
+const $=q=>document.querySelector(q);
+const icons={
+ orbit:'<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/><ellipse cx="12" cy="12" rx="11" ry="5.1" transform="rotate(-36 12 12)"/><circle cx="18" cy="4" r="2.4" fill="currentColor" stroke="none"/>',
+ grid:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
+ results:'<path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>',
+ pc:'<rect x="2" y="4" width="20" height="13.5" rx="2.5"/><path d="M12 18v3m-5 0h10"/>',
+ search:'<circle cx="10.5" cy="10.5" r="7.2"/><path d="m16 16 5 5"/>',
+ refresh:'<path d="M20 10a8 8 0 1 0-2 7M20 4v6h-6"/>',
+ next:'<path d="m9 6 6 6-6 6"/>',back:'<path d="M20 12H4m7-7-7 7 7 7"/>',
+ arrow:'<path d="M4 12h16m-6-6 6 6-6 6"/>', up:'<path d="M5 19 19 5M6 5h13v13"/>',
+ close:'<path d="m6 6 12 12M6 18 18 6"/>',check:'<path d="m4 12 5 5L20 6"/>',
+ code:'<path d="m7 7-5 5 5 5m10 0 5-5-5-5m-3-2-4 14"/>',
+ layout:'<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18m-11 0v12"/>',
+ mic:'<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4"/>',
+ chart:'<path d="M4 3v17h17M9 15v-4m5 4V6m5 9V9"/>',moon:'<path d="M20 15A9 9 0 0 1 9 3 9 9 0 1 0 20 15Z"/>',
+ brief:'<rect x="3" y="6" width="18" height="15" rx="3"/><path d="M8 6V4q0-2 2-2h4q2 0 2 2v2m-13 6h18m-9-1v3"/>',
+ send:'<path d="m21 3-7 18-4-7-7-4zM10 14 21 3"/>',
+ scan:'<path d="M3 9V4q0-1 1-1h5m6 0h5q1 0 1 1v5m0 6v5q0 1-1 1h-5M9 21H4q-1 0-1-1v-5M3 12h18"/>',
+ file:'<path d="M6 2h8l5 5v15H5V2zm8 0v6h5M9 13h6m-6 4h4"/>',
+ spark:'<path d="m11 3 2.6 6.4L20 12l-6.4 2.6L11 21l-2.6-6.4L2 12l6.4-2.6zM20 2v5m-2.5-2.5h5"/>',
+ chat:'<path d="M9 19H4q-2 0-2-2V6q0-2 2-2h16q2 0 2 2v11q0 2-2 2h-5l-4 3v-3M8 10h8m-8 4h5"/>',
+ battery:'<rect x="2" y="6" width="17" height="12" rx="3"/><path d="M22 10v4M6 10v4m4-4v4"/>'
+};
+const icon=(name,n=21)=>`<svg aria-hidden="true" width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${icons[name]||icons.orbit}</svg>`;
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const btn=(act,ico,label)=>`<button class="round" data-act="${act}" aria-label="${label}">${icon(ico)}</button>`;
+const native=!!window.Orbit;
+const pending=new Map();
+let sequence=0;
+function call(action,data={}){
+  return new Promise((resolve,reject)=>{
+    if(!native)return reject(Error('请在 Android 应用内连接电脑'));
+    const id=String(++sequence);
+    const deadline=action==='sync'?setTimeout(()=>{pending.delete(id);reject(Error('同步超时，正在等待重连'));},70000):null;
+    pending.set(id,{resolve,reject,deadline});
+    window.Orbit.call(id,action,JSON.stringify(data));
+  });
+}
+window.receive=(id,encoded)=>{
+  const job=pending.get(id);pending.delete(id);
+  if(!job)return;
+  clearTimeout(job.deadline);
+  try{
+    const msg=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded),x=>x.charCodeAt(0))));
+    if(msg.error)job.reject(Object.assign(Error(msg.error),{revoked:msg.revoked}));else job.resolve(msg);
+  }catch{job.reject(Error('响应解析失败'));}
+};
+const labels={input:'等待回复',approval:'待审批',running:'执行中',recent:'最近活跃',failed:'失败',done:'已完成',stopped:'已停止',unknown:'状态未知'};
+const eventNames={user:'我的指引',agent:'Codex',tool:'运行记录',file:'文件变更',answer:'Codex 回复',plan:'工作计划'};
+const modeNames={queue:'排队发送',steer:'即时指引',continue:'接续执行'};
+const modes={queue:'加入原任务队列。Codex 可能自动开始，也可能要在电脑上恢复任务。',steer:'将补充信息发给正在执行的这一轮。',continue:'在这台电脑的原任务启动新一轮，可能修改工作区文件。请保持电脑服务运行。'};
+const status=s=>`<span class="status ${s}"><i></i>${labels[s]}</span>`;
+const age=t=>{
+  if(!t)return '';
+  const m=Math.max(0,Math.floor((Date.now()/1000-t)/60));
+  if(m<1)return '刚刚';
+  if(m<60)return m+' 分钟前';
+  if(m<1440)return Math.floor(m/60)+' 小时前';
+  const d=new Date(t*1000);return (d.getMonth()+1)+' 月 '+d.getDate()+' 日';
+};
+const clock=t=>t?new Date(t*1000).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}):'';
+const live=t=>['recent','running'].includes(t.status);
+const needs=t=>['input','approval','failed'].includes(t.status);
+const running=t=>t.status==='running';
+const dormant=t=>!running(t)&&!['input','approval'].includes(t.status)&&!!t.updated&&Date.now()/1000-t.updated>=7*86400;
+const pick=t=>dormant(t)?5:running(t)?0:needs(t)?1:t.status==='recent'?2:t.status==='done'?4:3;
+const projectKey=t=>t.projectId??t.project;
+const folded=new Set();
+let data={tasks:[]},page='chat',tab='ideas',selected='',filter=0,search=false,query='',modal='',preview=null;
+let demo=true,online=false,paused=false,loading=false,lastSync=0,problem='',timer,toastTimer,sending=false,connecting=false;
+let epoch=0,mode='',resumeScroll=0;
+const drafts=new Map();
+const current=()=>data.tasks.find(t=>t.id===selected);
+const slow=()=>localStorage.getItem('slow')==='yes';
+const seen=r=>!!localStorage.getItem('seen_'+r.key);
+const navIcons={
+ tasks:'<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 9 1 1 2-2m3 1h4M7 15l1 1 2-2m3 1h4"/>',
+ watch:'<path d="M6 4q0-1 1-1h10q1 0 1 1v17l-6-4-6 4z"/>',
+ saved:'<path fill="currentColor" d="M6 4q0-1 1-1h10q1 0 1 1v17l-6-4-6 4z"/>',
+ work:'<circle cx="12" cy="12" r="9.3" stroke-dasharray="5.2 3.15"/><path fill="currentColor" stroke="none" d="M12 6a6 6 0 0 1 0 12z"/>',
+ recent:'<circle cx="12" cy="12" r="9.3"/><path d="M12 7v5l3 2"/>',
+ done:'<circle cx="12" cy="12" r="9.3"/><path d="m8 12 3 3 5-6"/>',
+ input:'<path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-5 3v-3a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z"/><path d="M12 8v3m0 3v.1"/>',
+ failed:'<circle cx="12" cy="12" r="9.3"/><path d="M12 7v6m0 3v.1"/>',
+ unknown:'<circle cx="12" cy="12" r="9.3" stroke-dasharray="3 3"/>',
+ previous:'<path d="m15 6-6 6 6 6"/>',
+ folder:'<path d="M3 19V6c0-1 1-2 2-2h5l2 3h7c1 0 2 1 2 2v10H3Z"/>',
+ run:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/>',
+ note:'<path d="M5 3h14v14l-4 4H5zM9 8h6M9 12h5M15 21v-4h4"/>'
+};
+Object.assign(icons,navIcons);
+const kindNames={user:'指引',plan:'思路',agent:'思路',tool:'执行',file:'执行',answer:'结论'};
+const mark=t=>icon(({running:'work',approval:'input',stopped:'unknown'})[t.status]||t.status,19);
+const watching=t=>localStorage.getItem('watch_'+t.id)==='1';
+const saveBtn=t=>`<button data-act="watch" data-id="${esc(t.id)}" class="save ${watching(t)?'picked':''}" aria-pressed="${watching(t)}" aria-label="${watching(t)?'取消关注':'关注'}">${icon(watching(t)?'saved':'watch',19)}</button>`;
+const routeName=()=>data.network==='Tailscale'?'Tailscale':data.network==='LAN'?'局域网':'电脑已连接';
+const demoPill=()=>`<button class="connection" data-act="connect"><i class="${demo?'yellow':online?'green':'red'}"></i>${demo?'演示模式':online?routeName():'已离线'}${icon('next',13)}</button>`;
+const brand=()=>`<h1>连接</h1>`;
+const filters=[['全部',()=>true],['执行中',running],['已完成',t=>t.status==='done'&&!dormant(t)],['久未活跃',dormant],['待处理',needs]];
+const phases={ideas:'思路',execution:'执行',results:'结论'};
+let jumpList=[],pinnedTab=false;
+
+Object.assign(icons,{
+  plus:'<path d="M5 12h14M12 5v14"/>',
+  edit:'<path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M18 3l3 3-10 10-4 1 1-4z"/>',
+  photo:'<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 4-4 3 2 5-6 5 6"/>',
+  camera:'<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/>',
+  upward:'<path d="M12 20V4M5 11l7-7 7 7"/>',
+  down:'<path d="m6 9 6 6 6-6"/>'
+});
+let pickedMode='',projectId='',recording=false,mediaBusy=false,returnToChat=false,chatSource='',lastSubmit=null;
+let edge=false,offlineSpeech=false,offlineIndex=false;
+const attachments=new Map(),pictures=()=>attachments.get(selected)||[];
+const recentPhotos=new Map();
+function retainPhoto(key,url){
+  recentPhotos.set(key,url);
+  if(recentPhotos.size>8)recentPhotos.delete(recentPhotos.keys().next().value);
+}
+function zoom(url){
+  const layer=document.createElement('button');layer.id='zoom';layer.dataset.act='unzoom';layer.setAttribute('aria-label','关闭大图');
+  layer.innerHTML=`<img alt="图片预览" src="${esc(url)}">${icon('close',25)}`;document.body.appendChild(layer);
+}
+function bubble(m){
+  const photos=(m.photos||[]).map((p,i)=>{
+    const src=recentPhotos.get(p.source||p.key);
+    return `<button data-act="sentPhoto" data-id="${esc(p.key)}" data-source="${esc(p.source||p.key)}">${src?`<img alt="图片 ${i+1}" src="${esc(src)}">`:icon('photo',18)+' 图片 '+(i+1)}</button>`;
+  }).join('');
+  return `<div class="bubble ${m.role==='user'?'user':'reply'}">${photos?'<div class="sentPics">'+photos+'</div>':''}${esc(m.text)}</div>`;
+}
+const projects=()=>data.projects||(demo?[...new Set(data.tasks.map(t=>t.project))].map(name=>({name,id:name})):[]);
+const chosen=()=>projects().find(p=>p.id===projectId);
+const hasDraft=()=>!!(drafts.get(selected)?.trim()||pictures().length);
+const nav=()=>`<nav>${[['chat','chat','对话'],['home','tasks','任务'],['watching','watch','关注'],['library','results','成果'],['connect','pc','连接']].map(([act,ico,name])=>`<button data-act="${act}" class="${page===act?'active':''}">${icon(ico,22)}${name}</button>`).join('')}</nav>`;
+function preferred(){
+  if(!selected)return 'new';
+  const actions=current()?.detail?.actions||[];
+  if(actions.includes(pickedMode))return pickedMode;
+  return ['steer','continue','queue'].find(a=>actions.includes(a))||'';
+}
+// A suggestion belongs to one completed turn. It is never part of the draft
+// until explicitly accepted. Keep the prediction and classification in memory.
+let hintTimer,shownHint=null,checkedTask='',sheetRevision='';
+const localIntents=new Map(),consumed=new Set(),accepted=new Map();
+const hintKey=d=>JSON.stringify([epoch,selected,d.revision]);
+const options={
+  A:'给我看一下最终效果，标出需要确认的地方。',
+  B:'帮我验证一下结果，看看还有哪些情况没覆盖。',
+  C:'先定位失败的原因，给我最小的修复方案。',
+  D:'把下一步拆成可执行的清单，按优先级排列。',
+  E:'对比这几个方案的成本和风险，给出你的推荐。',
+  F:'把主要结论和还需要我决定的事整理出来。'
+};
+function localText(title,answer,code){
+  if(/仍.{0,5}(报错|失败|不可用)|尚未解决|无法启动|未能完成|报错信息/.test(answer))return options.C;
+  if(/还没.{0,3}验证|没有实测|未[做能]?测试|尚未验证/.test(answer))return '帮我补做还没验证的部分，说明结果和限制。';
+  if(/转化率|销售额|营收|同比|环比/.test(answer))return '帮我复核关键数据，解释变化最大的指标。';
+  if(/截图|预览图|界面效果|原型图|设计稿/.test(answer))return options.A;
+  if(/安装包|\\.apk\\b/i.test(answer))return '列一份真机验收清单，先检查这次改动的功能。';
+  if(/方案[一二AB]|各有优劣/.test(answer))return options.E;
+  const file=answer.match(/(?:^|[\s\[\x60\/\\(（])([\w\u4e00-\u9fa5.-]{1,34}\.(?:pdf|docx|pptx|xlsx|html|png|jpg|mp4|md|csv))(?=$|[\s\]\x60)），。])/i)?.[1];
+  if(file){
+    if(/\.(png|jpg|mp4|html|pptx)$/i.test(file))return '给我看一下 '+file+' 的预览，标出需要确认的细节。';
+    if(/\.(xlsx|csv)$/i.test(file))return '帮我核对 '+file+' 里的关键数据和异常值。';
+    return '用三句话概括 '+file+' 的重点，列出待确认项。';
+  }
+  if(/地图|赛道|路线/.test(title)&&/地图|路线|赛道|弯道/.test(answer))return '把关键位置标在地图上，给我一张全局预览。';
+  if(code===undefined)return '';
+  if(code==='C'&&!/故障|异常|失败|报错|错误|未解决|error|failed/i.test(answer))code='';
+  if(code==='E'&&!/方案|选项|对比|比较|选择|成本/.test(answer))code='';
+  if(options[code])return options[code];
+  if(/布局|界面|渲染|地图|视觉|图片|设计/.test(title))return options.A;
+  if(/修复|实现|测试|部署|改动|代码/.test(title+answer))return options.B;
+  return options.F;
+}
+function hintContext(){
+  const t=current(),d=t?.detail,field=$('#message');
+  if(!field||field.value||pictures().length||mediaBusy||sending||paused||
+     (!demo&&(!online||selected!==checkedTask))||!selected||t?.status!=='done'||d?.status!=='done'||
+     !d.revision||d.queue?.length||!d.actions?.length||consumed.has(hintKey(d)))return null;
+  if(modal&&(modal!=='compose'||sheetRevision!==d.revision))return null;
+  return {key:hintKey(d),t,d};
+}
+function refreshSuggestion(){
+  clearTimeout(hintTimer);
+  const el=$('#suggestion'),ctx=hintContext();
+  shownHint=null;
+  if(!el)return;
+  if(!ctx){el.hidden=true;return}
+  const {key,t,d}=ctx,s=d.suggestion;
+  const source={codex:'Codex 建议',desktop:'电脑传入',demo:'演示建议'}[s?.source];
+  let label,text;
+  if(source&&s.revision===d.revision&&typeof s.text==='string'&&s.text.trim()&&s.text.length<=12000){
+    label=source;text=s.text;
+  }else{
+    const answer=d.results?.find(x=>!x.older&&x.type==='answer')?.text||d.timeline?.find(x=>!x.older&&x.type==='answer')?.text;
+    if(!answer){el.hidden=true;return}
+    const excerpt=answer.slice(0,1500);
+    // A known case needs no model startup. In ambiguous cases request one
+    // short label and never expose raw generated tokens to the user.
+    text=localText(t.title,excerpt);
+    if(!text&&edge&&!demo&&!localIntents.has(key)){
+      el.hidden=true;
+      hintTimer=setTimeout(async()=>{
+        if(hintContext()?.key!==key)return;
+        localIntents.set(key,null);
+        let code='';
+        try{code=(await call('nextIntent',{title:t.title.slice(0,56),answer:answer.slice(0,160)})).intent||''}catch{}
+        localIntents.set(key,code);
+        if(localIntents.size>80)localIntents.delete(localIntents.keys().next().value);
+        if(hintContext()?.key===key)refreshSuggestion();
+      },280);
+      return;
+    }
+    if(!text&&localIntents.get(key)===null){el.hidden=true;return}
+    label='本机建议';text=text||localText(t.title,excerpt,localIntents.get(key)||'');
+  }
+  shownHint={key,text};
+  const stream=$('#chatStream'),atEnd=stream&&stream.scrollHeight-stream.scrollTop-stream.clientHeight<72;
+  el.querySelector('small').textContent=label;
+  el.querySelector('span').textContent=text;
+  el.setAttribute('aria-label',label+'，点击填入草稿，'+text);
+  el.hidden=false;
+  if(atEnd)stream.scrollTop=stream.scrollHeight;
+}
+function acceptSuggestion(){
+  const field=$('#message');
+  if(!shownHint||hintContext()?.key!==shownHint.key)return;
+  accepted.set(selected,shownHint.key);
+  field.value=shownHint.text;
+  field.dispatchEvent(new Event('input',{bubbles:true}));
+  field.focus();field.setSelectionRange(field.value.length,field.value.length);
+}
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Tab'||e.target.id!=='message'||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
+  if(shownHint&&hintContext()?.key===shownHint.key){e.preventDefault();acceptSuggestion()}
+});
+// A draft choice is scoped to the thread and revision. Omitting both fields
+// lets the computer inherit the existing configuration, including custom models.
+const modelDrafts=new Map();
+const levelNames={none:'关闭',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高',ultra:'超强',persistent:'持续'};
+const levelName=key=>levelNames[key]||key||'默认';
+const sendMode=()=>modal==='compose'?mode:preferred();
+function inference(){
+  const d=current()?.detail,list=data.models||[],revision=d?.revision||'';
+  const editable=['new','continue'].includes(sendMode());
+  const draft=modelDrafts.get(selected);
+  const pick=editable&&draft?.revision===revision?draft:null;
+  const base=d?.model?list.find(m=>m.id===d.model):list.find(m=>m.preferred);
+  const model=pick?list.find(m=>m.id===pick.model):base;
+  const effort=pick?pick.effort:(d?.effort||'');
+  const invalid=!!pick&&(!model||!!effort&&!model.efforts.includes(effort));
+  return {d,list,editable,revision,pick,base,model,effort,invalid};
+}
+function renderPrefs(){
+  const row=$('#preferences');if(!row)return;
+  const {d,list,editable,model,effort,base,pick,invalid}=inference(),action=sendMode();
+  const name=pick?(model?.name||'重新选择'):(d?.model?(base?.name||d.model):'跟随电脑');
+  const button=selected&&modal!=='compose'?(action?`<button data-act="chooseMode" aria-label="选择发送方式">${modeNames[action]} ${icon('down',13)}</button>`:d?'<small>当前仅可查看</small>':''):'';
+  let controls='';
+  if(editable&&list.length){
+    const option=(v,title,active)=>`<option value="${esc(v)}" ${active?'selected':''}>${esc(title)}</option>`;
+    const inherit=d?.model?'沿用任务 · '+(base?.name||d.model):'跟随电脑设置';
+    const levels=model?.efforts||[];
+    const label=pick?levelName(effort):d?.effort?levelName(d.effort):'默认';
+    const modelRows=option('',inherit,!pick)+list.map(m=>option(m.id,m.name+(m.images?'':' · 仅文字'),pick?.model===m.id)).join('');
+    const levelRows=(pick?'':option('','沿用设置'+(d?.effort?' · '+levelName(d.effort):''),true))+
+      levels.map(k=>option(k,levelName(k)+' · '+k+(model.standard===k?'（推荐）':''),!!pick&&effort===k)).join('');
+    controls=`<label class="pickModel ${invalid?'invalid':''}"><span>${esc(name)}</span>${icon('down',13)}<select id="modelSelect" aria-label="选择模型">${modelRows}</select></label>`+
+      (levels.length?`<label class="pickEffort"><span>思考 · ${esc(label)}</span>${icon('down',13)}<select id="effortSelect" aria-label="选择思考强度">${levelRows}</select></label>`:'');
+  }else if(d?.model){
+    controls=`<small class="ellipsis">${esc(name)} · ${esc(levelName(d.effort))}${editable?'':' · 沿用'}</small>`;
+  }else if(editable&&Array.isArray(data.models)&&online)controls='<small>模型列表暂不可用 · 跟随电脑</small>';
+  const html=controls+button;
+  if(row._html!==html){row.innerHTML=html;row._html=html}
+  row.hidden=!html;
+}
+document.addEventListener('change',e=>{
+  const control=e.target;
+  if(!['modelSelect','effortSelect'].includes(control.id))return;
+  const {list,model,revision,editable}=inference();
+  if(!editable||sending||mediaBusy){renderPrefs();return}
+  if(control.id==='modelSelect'){
+    const next=list.find(m=>m.id===control.value);
+    if(next)modelDrafts.set(selected,{revision,model:next.id,effort:next.standard||next.efforts[0]||''});
+    else modelDrafts.delete(selected);
+  }else if(model&&model.efforts.includes(control.value)){
+    modelDrafts.set(selected,{revision,model:model.id,effort:control.value});
+  }
+  renderPrefs();growInput();
+  if(modelDrafts.has(selected))toast('发送后用于本轮和后续对话');
+});
+function inputBar(){
+  return `<div class="composer">
+    <div id="preferences" hidden></div>
+    <div id="addMenu" hidden>${[['camera','camera','拍照'],['gallery','photo','选择图片'],['clipboard','note','粘贴图片']].map(([a,i,l])=>`<button data-act="${a}">${icon(i,20)}${l}</button>`).join('')}</div>
+    <div class="inputbox">
+      <div id="pictures"></div>
+      <button id="suggestion" data-act="acceptSuggestion" hidden type="button"><small></small><span></span><kbd>Tab</kbd></button>
+      <div id="typing">
+        <button data-act="attach" aria-label="添加图片" aria-expanded="false">${icon('plus',24)}</button>
+        <textarea id="message" maxlength="12000" rows="1" placeholder="${selected?'补充消息…':'给 Codex 发消息'}" autocomplete="off" aria-label="消息">${esc(drafts.get(selected))}</textarea>
+        <button data-act="voice" aria-label="语音转文字">${icon('mic',22)}</button>
+        <button id="submit" data-act="send" aria-label="发送" disabled>${icon('upward',21)}</button>
+      </div>
+      <div id="record" hidden>${btn('voiceCancel','close','取消录音')}<span id="duration">准备录音</span><div id="levels"></div>${btn('voiceStop','check','完成录音')}</div>
+      <div id="heard" hidden></div>
+    </div>
+  </div>`;
+}
+function growInput(){
+  const field=$('#message');if(!field)return;
+  field.style.height='auto';
+  field.style.height=Math.min(126,field.scrollHeight)+'px';
+  field.style.overflowY=field.scrollHeight>126?'auto':'hidden';
+  $('#submit').disabled=sending||mediaBusy||!hasDraft()||(!online&&!demo)||(!preferred()&&modal!=='compose')||(!selected&&!!projectId&&!chosen());
+  field.readOnly=sending||recording;
+  for(const sel of document.querySelectorAll('#preferences select'))sel.disabled=sending||mediaBusy;
+  for(const el of document.querySelectorAll('#typing [data-act="attach"],#typing [data-act="voice"]'))el.disabled=sending||mediaBusy;
+  $('#submit').setAttribute('aria-label',sending?'正在发送':'发送');
+  refreshSuggestion();
+}
+function drawPics(){
+  if(!$('#pictures'))return;
+  $('#pictures').innerHTML=pictures().map((src,i)=>`<div><button data-act="zoom" data-id="${i}"><img alt="附件 ${i+1}" src="${esc(src)}"></button><button data-act="remove" data-id="${i}" aria-label="移除图片 ${i+1}">${icon('close',14)}</button></div>`).join('');
+  growInput();
+}
+function addPics(list){
+  if(!list?.length)return;
+  const combined=pictures().concat(list);
+  if(combined.length>4)return toast('一条消息最多 4 张图片');
+  attachments.set(selected,combined);drawPics();
+}
+function hideMenu(){
+  if($('#addMenu')){$('#addMenu').hidden=true;$('[data-act="attach"]').setAttribute('aria-expanded','false')}
+}
+async function browserPhoto(file){
+  const src=await createImageBitmap(file);
+  const canvas=document.createElement('canvas'),ratio=Math.min(1,1800/Math.max(src.width,src.height));
+  canvas.width=Math.max(1,Math.round(src.width*ratio));canvas.height=Math.max(1,Math.round(src.height*ratio));
+  const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(src,0,0,canvas.width,canvas.height);src.close();
+  for(const q of [.87,.74,.58,.4]){
+    const url=canvas.toDataURL('image/jpeg',q);
+    if(url.length<1398000)return url;
+  }
+  throw Error('图片过大');
+}
+async function importFiles(files){
+  if(mediaBusy||sending)return;
+  if(files.length+pictures().length>4)return toast('一条消息最多 4 张图片');
+  mediaBusy=true;growInput();
+  try{addPics(await Promise.all(files.map(browserPhoto)))}catch{toast('图片无法读取或过大')}
+  finally{mediaBusy=false;growInput()}
+}
+window.heard=text=>{
+  if(recording&&$('#heard')){$('#heard').hidden=!text;$('#heard').textContent=text.slice(-62)}
+};
+window.micLevel=(level,seconds)=>{
+  if(!recording||!$('#record'))return;
+  $('#duration').textContent=level<0?'电脑正在转写…':`${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;
+  if(level<0){$('#levels').innerHTML='';$('#record').classList.add('decoding');return}
+  const bar=document.createElement('i');bar.style.height=(4+level*.24)+'px';
+  const meter=$('#levels');meter.appendChild(bar);if(meter.children.length>28)meter.firstChild.remove();
+};
+async function media(action){
+  hideMenu();
+  const speech=action==='voice',draft=$('#message');
+  if(mediaBusy||!draft)return;
+  if(!native){
+    if(action==='clipboard'||speech)return toast('请在已配对的 Android 客户端使用');
+    const file=document.createElement('input');file.type='file';file.accept='image/*';file.multiple=true;
+    file.onchange=()=>importFiles([...file.files]);file.click();return;
+  }
+  if(speech&&!offlineSpeech&&(demo||!online))return toast('请先连接电脑，再使用电脑听写');
+  if(!speech&&pictures().length>=4)return toast('一条消息最多 4 张图片');
+  const offered=speech&&hintContext()?.key===shownHint?.key?shownHint:null;
+  const start=draft.selectionStart,end=draft.selectionEnd;
+  mediaBusy=true;recording=speech;draft.blur();growInput();
+  if(speech){
+    $('#typing').hidden=true;$('#record').hidden=false;$('#record').className='';
+    $('#duration').textContent='准备录音';$('#levels').innerHTML='';
+  }
+  try{
+    const value=await call(action);
+    if(value.images)addPics(value.images);
+    if(value.text){
+      if(offered&&draft===$('#message')&&!draft.value&&current()?.detail&&offered.key===hintKey(current().detail)&&
+         /^(采用|采纳|填入)(这条)?建议$/.test(value.text.replace(/[\s，,。.!！]/g,''))){value.text=offered.text;accepted.set(selected,offered.key)}
+      if(draft.value.length-end+start+value.text.length>12000)return toast('消息太长，请先精简文字');
+      draft.setRangeText(value.text,start,end,'end');
+      drafts.set(selected,draft.value);
+    }
+  }catch(e){toast(e.message)}
+  finally{
+    recording=false;mediaBusy=false;
+    if($('#record')){$('#record').hidden=true;$('#typing').hidden=false;$('#heard').hidden=true}
+    growInput();plan();
+  }
+}
+function chatBody(t){
+  if(!t){
+    const tasks=[...data.tasks].sort((a,b)=>b.updated-a.updated).slice(0,3);
+    return `<div class="welcome"><div><h1>有什么可以帮你？</h1>
+      <button class="choose" data-act="projects">${icon('folder',17)}<span>${esc(chosen()?.name||(projectId?'重新选择项目':'选择项目'))}</span>${icon('down',16)}</button>
+      ${chosen()?'<p class="sub">将在此项目中工作，可修改项目文件</p>':''}
+      </div></div>
+      ${tasks.length?`<div class="recents"><div class="line"><h2>继续对话</h2><button data-act="home">全部任务 ${icon('next',14)}</button></div>
+      ${tasks.map(x=>`<button data-act="talk" data-id="${esc(x.id)}"><span class="${x.status}">${mark(x)}</span><span class="ellipsis">${esc(x.title)}</span><time>${age(x.updated)}</time></button>`).join('')}</div>`:''}`;
+  }
+  const d=t.detail;
+  if(!d)return t.pendingText?`<div class="bubble user">${esc(t.pendingText)}</div><p class="sub">正在同步新对话…</p>`:empty(data.detailError?'暂时无法读取对话':'正在同步对话…');
+  const rows=d.messages?.length?d.messages:d.historyUnavailable&&d.previousMessages?.length?d.previousMessages:d.timeline.filter(i=>i.type==='user'||i.type==='answer').reverse().map(i=>({role:i.type==='user'?'user':'assistant',text:i.text}));
+  const update=d.timeline.find(i=>!i.older&&['agent','plan','tool','file'].includes(i.type));
+  return rows.map(bubble).join('')+
+    (t.status!=='done'||!rows.length?`<button class="progressLine" data-act="progress">${mark(t)}<span>${esc(update?.text||labels[t.status])}</span>${icon('next',16)}</button>`:'')+
+    d.queue.map(q=>`<div class="bubble user">${esc(q)}<small>已排队</small></div>`).join('');
+}
+function renderChat(){
+  const t=current(),id=selected||'new';
+  const init=!$('#chatStream')||$('#chatStream').dataset.id!==id;
+  if(init){
+    $('#app').innerHTML=`<section class="chatPage"><header id="chatHead"></header><div id="chatWarning"></div><div id="chatStream" data-id="${esc(id)}"></div><div class="chatDock">${inputBar()}</div></section>`;
+    drawPics();
+  }
+  $('#chatHead').innerHTML=t?`${btn('back','back','返回')}<div class="grow"><h2 class="ellipsis">${esc(t.title)}</h2><div class="sub ellipsis">${esc(t.project)} · ${labels[t.status]}</div></div>${btn('progress','tasks','查看任务进度')}${btn('new','edit','新对话')}`:
+    `<div class="row"><h2>随行</h2>${demoPill()}</div>${btn('new','edit','新对话')}`;
+  $('#chatWarning').innerHTML=warn();
+  $('#nav').innerHTML=t?'':nav();
+  const stream=$('#chatStream'),nearEnd=stream.scrollTop+stream.clientHeight>=stream.scrollHeight-78;
+  stream.className=t?'thread':'landing';
+  if(t)refreshBubbles(stream,chatBody(t),init,nearEnd);
+  else stream.innerHTML=chatBody(t);
+  renderPrefs();
+  growInput();if(t&&(init||nearEnd))stream.scrollTop=stream.scrollHeight;
+}
+function talk(id=''){
+  if(id&&!data.tasks.some(t=>t.id===id))return;
+  chatSource=selected&&page!=='chat'?page:'';
+  checkedTask='';page='chat';pickedMode='';selected=id;filter=0;search=false;query='';returnToChat=false;
+  if(!id&&!hasDraft())projectId='';
+  render();sync();
+}
+function toast(msg){
+  const el=$('#toast');el.textContent=msg;el.classList.add('on');
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('on'),3000);
+}
+const empty=(title,body='')=>`<div class="empty">${icon('tasks',28)}<h3>${title}</h3><p>${body}</p></div>`;
+function warn(){
+  if(current()?.detail?.cached)return `<button class="warning" data-act="refresh">缓存内容 · ${problem?'离线，点此重试':'正在核对电脑进度…'}</button>`;
+  if(current()?.detail?.historyUnavailable)return '<button class="warning" data-act="refresh">部分对话暂未更新 · 重试</button>';
+  if(offlineIndex)return `<button class="warning" data-act="refresh">上次同步 · ${age(lastSync)} · ${problem?'离线，点此重试':'正在更新'}</button>`;
+  const hint=problem||(data.projectsUnavailable?'项目归属暂未刷新':data.activityUnavailable?'桌面执行状态暂时无法核对':'');
+  return hint?`<button class="warning" data-act="refresh">${esc(hint)}${problem&&lastSync?' · 上次同步 '+clock(lastSync):''} · 重试</button>`:'';
+}
+const phaseOf=t=>t.stage||t.detail?.timeline?.[0]?.type||'user';
+function card(t,result=false){
+  const label=needs(t)?({input:'待确认',approval:'权限',failed:'异常'})[t.status]:kindNames[phaseOf(t)]||'更新';
+  const summary=t.summary===t.title?'查看本轮记录':t.summary||'查看本轮记录';
+  const old=dormant(t);
+  return `<div class="entry ${old?'dormant':t.status==='running'?'busy':''}">
+    <button class="card" data-act="${result?'results':'open'}" data-id="${esc(t.id)}">
+      <span class="symbol ${old?'sleep':t.status}">${old?icon('moon',18):mark(t)}</span>
+      <span class="grow">
+        <span class="line"><strong>${esc(t.title)}</strong><time>${age(t.updated)}</time></span>
+        ${old?'':`<span class="summary"><em class="${needs(t)?t.status:''}">${label}</em>${esc(summary)}</span>`}
+        <span class="meta">${old?'<span class="sleep">久未活跃</span> · ':''}${status(t.status)}${drafts.get(t.id)||attachments.get(t.id)?.length?'<b>草稿</b>':''}</span>
+      </span>
+    </button>${saveBtn(t)}
+  </div>`;
+}
+function pool(){
+  return data.tasks.filter(t=>page==='watching'?watching(t):page==='library'?(t.status==='done'||t.detail?.results?.length):true)
+    .sort((a,b)=>pick(a)-pick(b)||b.updated-a.updated);
+}
+function groups(){
+  const map=new Map();
+  for(const t of pool()){
+    if(page!=='library'&&!filters[filter][1](t))continue;
+    if(search&&!(t.title+t.project+t.summary).toLowerCase().includes(query.trim().toLowerCase()))continue;
+    const key=projectKey(t);
+    if(!map.has(key))map.set(key,{key,name:t.project,order:t.projectOrder??map.size,items:[],busy:0});
+    const group=map.get(key);
+    group.items.push(t);
+    if(running(t))group.busy++;
+  }
+  return [...map.values()].sort((a,b)=>Number(!!b.busy)-Number(!!a.busy)||a.order-b.order);
+}
+const filtered=()=>groups().filter(g=>!folded.has(g.key)).flatMap(g=>g.items);
+function list(){
+  if(page==='watching'&&!pool().length)return empty('还没有关注的任务','点任务右下角的书签，把它留在这里。');
+  const sections=groups();
+  if(!sections.length)return empty(loading?'正在同步…':problem&&!data.tasks.length?'暂时无法读取任务':page==='library'?'暂无可查看的成果':'没有符合条件的任务',search?'试试其他任务名或项目名':'');
+  const allClosed=sections.every(g=>folded.has(g.key));
+  const projects=sections.filter(g=>g.key).length;
+  const hint=page==='library'?'含往期成果':filter===3?'满 7 天无更新':filter===2?'近 7 天完成':filter===4?'需要你处理':query?'搜索结果':projects+' 个项目'+(projects<sections.length?' · 含未归入项目的任务':'');
+  return `<div class="overview"><span>${hint}</span><button data-act="foldAll">${allClosed?'全部展开':'全部收起'}</button></div>`+
+    sections.map(g=>{
+      const open=!folded.has(g.key);
+      return `<section class="project">
+        <h2><button class="group" data-act="fold" data-id="${esc(g.key)}" aria-expanded="${open}">
+        ${icon(g.key?'folder':'chat',18)}<strong>${esc(g.name)}</strong><span class="count">${g.items.length}</span>
+        <span class="grow"></span>${g.busy?`<span class="working">${g.busy} 执行中</span>`:''}${icon('next',15)}</button></h2>
+        ${open?g.items.map(t=>card(t,page==='library')).join(''):''}
+      </section>`;
+    }).join('');
+}
+function tabs(){
+  const items=pool(),pending=items.filter(needs).length;
+  if(page==='library')return '';
+  return `<div class="filters">${filters.slice(0,4).map(([name,f],i)=>`<button data-act="filter" data-id="${i}" class="${i===filter?'active':''}" aria-pressed="${i===filter}">${name}<b>${items.filter(f).length}</b></button>`).join('')}</div>
+    ${pending||filter===4?`<button class="attention" data-act="filter" data-id="${filter===4?0:4}">${icon('input',17)} ${pending} 项待处理<span class="grow"></span>${filter===4?'返回全部':'查看'}${icon('next',15)}</button>`:''}`;
+}
+function home(){
+  const title=page==='watching'?'关注':page==='library'?'成果':'任务';
+  return `<header class="listHead"><div class="row"><h1>${title}</h1>${demoPill()}</div><div class="row tools">${btn('search',search?'close':'search',search?'关闭搜索':'搜索任务')}${btn('refresh','refresh','刷新')}</div></header>
+    <div id="warnings">${warn()}</div>
+    ${search?'<input id="q" type="search" value="'+esc(query)+'" placeholder="搜索任务或项目" autocomplete="off">':''}
+    <div id="counts">${tabs()}</div>
+    <div id="list">${list()}</div>`;
+}
+let updateInfo=null,updateStep='',updateMessage='',updatePercent=0;
+function updateCard(){
+  const u=updateInfo,checking=updateStep==='checking',downloading=updateStep==='downloading';
+  const pending=checking||downloading||updateStep==='installing';
+  const size=u?(u.size/1048576).toFixed(1)+' MB':'';
+  const title=checking?'正在检查 GitHub…':downloading?'正在下载更新':u?.newer?'发现新版本 '+u.version:'应用更新';
+  const note=updateMessage||(u?.newer?u.kind+' · '+size:'通过 GitHub Releases 检查新版本');
+  return `<section class="panel updates"><div class="row"><span class="glyph code">${icon('refresh',21)}</span>
+    <div class="grow"><h3>${esc(title)}</h3><div class="sub" id="updateNote">${esc(note)}</div></div>
+    ${!pending?'<button data-act="otaCheck">检查更新</button>':''}</div>
+    ${u?.newer&&u.notes?`<details><summary>本次更新</summary><p>${esc(u.notes)}</p></details>`:''}
+    ${downloading?`<progress max="100" value="${updatePercent}" id="otaBar"></progress><button class="plain" data-act="otaCancel">取消下载</button>`:
+      u?.newer&&!pending?`<button class="primary" data-act="${u.ready?'otaInstall':'otaDownload'}">${u.ready?'打开系统安装器':'下载更新 · '+size}</button>`:''}
+  </section>`;
+}
+function paintUpdate(){
+  const el=$('#updates');if(el)el.innerHTML=updateCard();
+}
+window.otaProgress=pct=>{
+  updatePercent=pct;
+  const bar=$('#otaBar');
+  if(bar){bar.value=pct;$('#updateNote').textContent=pct>=100?'正在验证文件和签名…':pct+'% · '+updateInfo.kind}
+};
+async function updateAction(action){
+  if(!native)return toast('请在 Android 客户端检查更新');
+  if(action==='otaCancel')return call(action).catch(()=>{});
+  if(updateStep)return;
+  if(action==='otaCheck')updateInfo=null;
+  updateStep=action==='otaCheck'?'checking':action==='otaDownload'?'downloading':'installing';
+  updatePercent=0;updateMessage='';paintUpdate();
+  try{
+    const result=await call(action,{version:updateInfo?.version||''});
+    if(action==='otaInstall'){
+      updateMessage=result.permission?'授权随行安装应用后，返回这里再点一次安装。':'请在 Android 安装器中确认。';
+    }else{
+      updateInfo=result;
+      if(!result.newer)updateMessage='当前已是最新版本';
+      else if(result.ready)updateMessage='已核对文件、版本和签名，等待你确认安装。';
+    }
+  }catch(e){updateMessage=e.message}
+  finally{updateStep='';paintUpdate()}
+}
+function connection(){
+  return `<header>${brand()}<span class="sub">随行 0.7.0</span></header><h1 class="title">连接电脑</h1>
+
+    <section class="panel"><div class="row"><span class="glyph code">${icon('pc',24)}</span><div><h3>${demo?'连接桌面 Codex':esc(data.host||'已配对的电脑')}</h3>
+    <span class="sub">${demo?'当前展示的是演示任务':online?routeName()+' · '+(data.shared?'共享服务':'独立连接')+' · '+clock(lastSync)+' 同步':'暂时离线 · 保留上次画面'}</span></div></div>
+    ${demo?`<ol><li>电脑和手机连接同一可信 Wi-Fi 或私有 VPN。</li><li>在 Windows 电脑双击 <b>Start-Orbit.cmd</b>，保持命令窗口开启。</li><li>扫描电脑配对页上的二维码。只扫描你自己电脑生成的码。</li></ol>
+    <button class="primary" data-act="scan">${icon('scan')} 扫描电脑配对码</button>
+    <button class="plain" data-act="manual">粘贴配对串</button>`:
+    `<p>${data.tasks.length} 个任务 · ${data.allLocal?'本机桌面，含不同账号创建的任务':'当前账号'}<br>${data.shared?'运行中的任务支持即时指引，具体以每个任务的可用操作为准。':'桌面正在执行的任务可排队补充。最近活跃仅代表十分钟内有更新。'}</p>
+    <button data-act="refresh" class="primary">${icon('refresh',18)} 立即同步</button>
+    <button class="plain" data-act="tail">设置 Tailscale 地址</button>
+    <button class="plain" data-act="clearCache">清除对话缓存</button>
+    <button class="plain muted" data-act="forget">清除本机配对</button>`}</section>
+    ${warn()}<button class="panel setting" data-act="slow">${icon('battery',24)}<div class="grow"><h3>省电同步</h3><div class="sub">${slow()?'前台每 30 秒刷新':'前台每 5–15 秒刷新'}，后台暂停</div></div><span class="toggle ${slow()?'yes':''}"></span></button>
+    <div id="updates">${updateCard()}</div>
+    <div class="fine">${offlineSpeech?'普通话听写由手机离线完成，录音不会传给电脑。':'语音输入交给配对电脑转写。'}每次最长 60 秒。手机加密保存任务索引和最近 24 个任务的对话、记录与预览，最多 12 MB。清除配对会移除这些内容。${edge?'手机会在已完成的对话里离线判断下一步。点建议、按 Tab 或点麦克风说“采用建议”可填入草稿。':''}<br>电脑任务支持图片，电脑需保持唤醒和联网。已完成显示近 7 天的结果，更早的任务归入久未活跃。</div>`;
+}
+function events(d,t){
+  const entries=d.timeline.filter(i=>tab==='ideas'?['agent','plan','user'].includes(i.type):['file','tool'].includes(i.type));
+  const pending=d.queue.length?`<section class="panel pending"><h3>排队中 · ${d.queue.length}</h3>${d.queue.map(q=>'<p>'+esc(q)+'</p>').join('')}</section>`:'';
+  const alert=t.status==='approval'?'请在电脑端核对并处理审批。':t.status==='input'&&!demo?'此任务正在等待回复，选项类问题请在电脑处理。':'';
+  const resultRows=older=>d.results.map((r,i)=>({r,i})).filter(({r})=>!!r.older===older)
+    .sort((a,b)=>Number(a.r.type==='diff')-Number(b.r.type==='diff'))
+    .map(({r,i})=>`<button class="panel artifact" data-act="view" data-id="${i}">
+      <div class="line"><div class="row">${icon(r.type==='diff'?'code':'file',18)}<strong>${esc(r.title)}</strong></div>${icon('next',17)}</div>
+      <p class="summary">${esc(r.text)}</p><span class="sub">${esc(r.tag||'最终回复')} · ${age(r.time)} ${seen(r)?' · 已核对':''}</span></button>`).join('');
+  const rows=older=>{
+    const data=[];
+    for(const item of entries.filter(i=>!!i.older===older)){
+      const last=data[data.length-1];
+      if(last&&item.type==='tool'&&last.type==='tool'&&last.text===item.text){last.count++;continue}
+      data.push({...item,count:1});
+    }
+    return data.map(i=>{
+      const kind={user:'你的指引',plan:'工作计划',agent:'进度说明',tool:'运行记录',file:'文件变更'}[i.type];
+      const glyph={user:'chat',plan:'note',agent:'note',tool:'run',file:'file'}[i.type];
+      return `<article class="event ${i.type} ${i.state==='failed'?'error':''}"><span class="dot">${icon(glyph,16)}</span>
+        <div class="line"><b>${kind}${i.count>1?' × '+i.count:''}</b><time>${older?age(i.time)+' ':''}${clock(i.time)}</time></div>
+        <p>${esc(i.text)}</p></article>`;
+    }).join('');
+  };
+  const get=tab==='results'?resultRows:rows;
+  let currentRows=get(false),oldRows=get(true);
+  if(tab==='results'&&!d.results.some(r=>!r.older&&r.type==='answer')&&currentRows)
+    currentRows='<div class="note">本轮暂无最终回复，以下是已记录的变更。</div>'+currentRows;
+  const missing={ideas:'本轮还没有公开的思路说明',execution:'本轮还没有执行记录',results:'本轮还没有结论或文件变更'};
+  const past=oldRows?`<details class="history" ${historyOpen?'open':''}><summary>较早轮次的${phases[tab]}</summary>${oldRows}</details>`:'';
+  return pending+(alert?'<div class="note">'+alert+'</div>':'')+(currentRows||empty(missing[tab]))+past;
+}
+let historyOpen=false;
+function defaultTab(t){
+  if(t.status==='done'||page==='library')return 'results';
+  if(needs(t)&&t.status!=='failed')return 'ideas';
+  const first=t.detail?.timeline.find(i=>!i.older);
+  const kind=first?.type||phaseOf(t);
+  return ['tool','file'].includes(kind)?'execution':kind==='answer'?'results':'ideas';
+}
+function detail(){
+  const t=current();if(!t)return empty('正在读取…');
+  const d=t.detail,index=jumpList.indexOf(selected);
+  const count=d?[d.timeline.filter(i=>!i.older&&['user','agent','plan'].includes(i.type)).length,d.timeline.filter(i=>!i.older&&['tool','file'].includes(i.type)).length,d.results.filter(r=>!r.older).length]:[];
+  return `<header class="detailhead">${btn('back','back','返回列表')}<div class="jumper">
+    <button aria-label="上一个任务" data-act="prev" ${index<1?'disabled':''}>${icon('previous')}</button>
+    <span>${index+1} / ${jumpList.length}</span>
+    <button aria-label="下一个任务" data-act="next" ${index>=jumpList.length-1?'disabled':''}>${icon('next')}</button>
+    </div><div class="row tools">${btn('refresh','refresh','刷新')}${saveBtn(t)}</div></header>
+    ${warn()}<div class="tasksub">${status(t.status)}<span class="sub">${dormant(t)?'久未活跃 · ':''}${esc(t.project)} · ${age(t.updated)}${demo?' · 演示':''}</span></div><h1 class="tasktitle">${esc(t.title)}</h1>
+    <div class="tabs">${Object.keys(phases).map((phase,i)=>`<button data-act="phase" data-id="${phase}" aria-pressed="${phase===tab}" class="${phase===tab?'active':''}">${phases[phase]}<b>${count[i]??''}</b></button>`).join('')}</div>
+    ${d?events(d,t):empty(problem||data.detailError?'详情暂时无法读取':'正在读取…',data.detailError?'其他任务仍可查看，稍后将自动重试。':'')}`;
+}
+function showTask(id,keep=false){
+  if(!id)return;
+  const before=selected;
+  if(!before){resumeScroll=window.scrollY;jumpList=filtered().map(t=>t.id);}
+  jumpList=jumpList.filter(key=>data.tasks.some(t=>t.id===key));
+  if(!jumpList.includes(id))return;
+  selected=id;checkedTask='';
+  if(!keep||!pinnedTab){tab=defaultTab(current());pinnedTab=page==='library'}
+  historyOpen=false;render();window.scrollTo(0,0);sync();
+}
+function render(){
+  const scroll=window.scrollY;
+  if(selected&&!current())selected='';
+  if(selected&&!current()?.detail)restoreThread(selected);
+  $('#app').classList.toggle('chatApp',page==='chat');
+  if(page==='chat'){renderChat();return}
+  if(!selected&&page!=='connect'&&search&&document.activeElement?.id==='q'){
+    // Leave the search field and IME composition intact on background refresh.
+    $('.connection').outerHTML=demoPill();
+    $('#warnings').innerHTML=warn();$('#counts').innerHTML=tabs();$('#list').innerHTML=list();
+    window.scrollTo(0,scroll);return;
+  }
+  $('#app').innerHTML=selected?detail():page==='connect'?connection():home();
+  $('#nav').innerHTML=selected?`<div class="composebar">${btn('talk','chat','打开对话')}<button data-act="compose" class="primary" ${!current()?.detail?.actions.length||!online&&!demo?'disabled':''}>${icon('send',18)} ${!online&&!demo?'离线，无法发送':current()?.detail&&!current().detail.actions.length?'当前任务仅可查看':hasDraft()?'继续编辑指引':'发送指引'}</button></div>`:nav();
+  window.scrollTo(0,scroll);
+}
+document.addEventListener('toggle',e=>{if(e.target.matches('details.history')&&e.target.isConnected)historyOpen=e.target.open},true);
+function sheet(title,content,full=false){
+  $('#overlay').innerHTML=`<div class="shade"><section class="sheet ${full?'full':''}" role="dialog" aria-modal="true"><header><h2>${esc(title)}</h2>${btn('close','close','关闭')}</header>${content}</section></div>`;
+  document.body.classList.add('locked');
+}
+function closeSheet(){
+  if(sending||connecting)return;
+  const composing=modal==='compose';
+  modal='';$('#overlay').innerHTML='';document.body.classList.remove('locked');
+  if(composing)render();
+  else if($('#message'))refreshSuggestion();
+}
+function view(r){
+  modal='preview';preview=r;
+  const text=r.type==='diff'?r.text.split('\\n').map(line=>`<span class="${line.startsWith('+')?'add':line.startsWith('-')?'del':line.startsWith('@@')?'hunk':''}">${esc(line)||' '}</span>`).join(''):esc(r.text);
+  sheet(r.title,`<div class="sub">${esc(r.tag||'Codex 最终回复')} · ${age(r.time)} · 仅供预览</div>
+    <div class="reader ${r.type}">${text}</div><button class="primary" data-act="review">${icon('check',18)} ${seen(r)?'撤销已核对标记':'标为已核对'}</button>`,true);
+}
+function compose(){
+  modal='compose';sheetRevision=current().detail.revision;
+  const d=current().detail;
+  mode=modelDrafts.has(selected)&&d.actions.includes('continue')?'continue':d.actions.includes('steer')?'steer':d.actions[0];
+  sheet('发送指引',`<div class="sub">${esc(current().title)}</div><div class="filters modes">${d.actions.map(a=>`<button data-act="mode" data-id="${a}" class="${a===mode?'active':''}">${modeNames[a]}</button>`).join('')}</div>
+  <p class="help" id="help">${modes[mode]}</p>
+  ${inputBar()}
+  <div class="quick"><button data-act="quick" data-id="先给我看预览，再继续。">先看预览</button><button data-act="quick" data-id="请补充测试，并列出未通过的项目。">补充测试</button></div>
+  <p class="help">${demo?'仅在本次演示中模拟，不会发给 Codex。':'点箭头提交到电脑上的原任务。'}</p>`);
+  renderPrefs();drawPics();
+}
+function plan(){
+  clearTimeout(timer);
+  if(!demo&&!paused)timer=setTimeout(()=>sync(),slow()?30000:selected||data.tasks.some(live)?5000:15000);
+}
+const frames=new OrbitSync(),reads=new Map();
+let cacheSession='',cacheNotice=false;
+function resetFrames(){
+  frames.clear();reads.clear();cacheSession='';cacheNotice=false;
+}
+function restoreThread(id){
+  if(!id||demo||!cacheSession||!current()||current().detail&&!current().detail.cached)return;
+  const cached=frames.cached(id);
+  if(cached){if(!current().detail)current().detail=cached;return}
+  if(reads.has(id))return reads.get(id);
+  const session=cacheSession;
+  const job=call('cacheRead',{session,id}).then(saved=>{
+    if(cacheSession!==session||selected!==id||!current()||current().detail||!saved.ok)return;
+    frames.restore(id,saved);
+    const d=frames.cached(id);
+    if(d){current().detail=d;if(!modal&&!mediaBusy)render()}
+  }).catch(()=>{}).finally(()=>{if(reads.get(id)===job)reads.delete(id)});
+  reads.set(id,job);
+  return job;
+}
+function persistDelta(id,patch,snap){
+  if(!cacheSession)return;
+  const args={session:cacheSession};
+  if(patch.sections.tasks)args.tasks=snap.tasks.map(({id,title,project,projectId,projectOrder,updated,status})=>({id,title,project,projectId,projectOrder,updated,status}));
+  if(id&&patch.hasDetail&&['timeline','results','messages'].some(k=>patch.sections[k]))args.thread=frames.disk(id);
+  if(args.tasks||args.thread)call('cacheWrite',args).catch(()=>{
+    if(!cacheNotice){cacheNotice=true;toast('本次未能保存离线缓存，仍可在线使用')}
+  });
+}
+function refreshBubbles(stream,html,init,nearEnd){
+  const template=document.createElement('template');template.innerHTML=html;
+  const before=Array.from(stream.children),after=Array.from(template.content.children);
+  const top=stream.getBoundingClientRect().top;
+  const anchor=!init&&!nearEnd?before.find(n=>n.getBoundingClientRect().bottom>top):null;
+  const offset=anchor?.getBoundingClientRect().top;
+  let first=0;
+  while(first<before.length&&first<after.length&&before[first].isEqualNode(after[first]))first++;
+  let b=before.length,a=after.length;
+  while(b>first&&a>first&&before[b-1].isEqualNode(after[a-1])){b--;a--}
+  for(let i=first;i<b;i++)before[i].remove();
+  for(let i=first;i<a;i++)stream.insertBefore(after[i],before[b]||null);
+  if(anchor?.isConnected)stream.scrollTop+=anchor.getBoundingClientRect().top-offset;
+}
+let refreshAgain=false;
+const blockingSheet=()=>modal&&(modal!=='compose'||$('#message')?.value||pictures().length);
+async function sync(force=false){
+  if(demo){if(force)toast('当前是演示任务，请在「连接」配对电脑');return;}
+  if(loading||paused||blockingSheet()||sending||mediaBusy){
+    if(force&&loading){refreshAgain=true;toast('同步中…')}
+    plan();return;
+  }
+  const id=selected,token=epoch,chat=page==='chat';
+  let repaint=true;
+  loading=true;
+  try{
+    if(id)await restoreThread(id);
+    const outdated=()=>epoch!==token||id!==selected||blockingSheet()||sending||mediaBusy||chat!==(page==='chat');
+    if(outdated())return;
+    const args={id,version:data.version,force,chat,withModels:true,incremental:1,since:frames.since(id)};
+    let next=await call('sync',args);
+    if(outdated())return;
+    if(next.patch){
+      if(next.version===data.version&&!Object.keys(next.patch.sections).length&&(!id||current()?.detail&&!current().detail.cached)){
+        next={unchanged:true,network:next.network,routeDiscovered:next.routeDiscovered};
+      }else{
+        let merged;
+        try{merged=frames.apply(next,id)}
+        catch{
+          next=await call('sync',{...args,since:{},force:true,version:''});
+          if(outdated())return;
+          merged=frames.apply(next,id);
+        }
+        persistDelta(id,next.patch,merged);
+        next=merged;
+      }
+    }
+    if(epoch!==token||id!==selected||blockingSheet()||sending||mediaBusy||chat!==(page==='chat'))return;
+    checkedTask=id;
+    const pathChanged=data.network!==next.network;
+    if(!next.unchanged){
+      const previous=new Map(data.tasks.map(t=>[t.id,t]));
+      for(const t of next.tasks){
+        const last=previous.get(t.id);
+        if((running(t)||needs(t))&&last?.status!==t.status)folded.delete(projectKey(t));
+        if(t.id===id){
+          if(next.detail)t.detail=next.detail;
+          else if(next.detailError)t.detail=frames.cached(id);
+        }
+        else if(last?.updated===t.updated&&last.status===t.status&&last.detail)t.detail=last.detail;
+      }
+      if(selected&&current()?.waitingUntil>Date.now()&&!next.tasks.some(t=>t.id===selected)){next.tasks.unshift(current());next.version='';}
+      data=next;
+      if(modal==='compose'&&(next.detail?.revision!==sheetRevision||!next.detail?.actions?.includes(mode))){
+        closeSheet();toast('任务状态已变，请重新选择发送方式');
+      }
+      if(selected&&!current()){toast('此任务已不在同步范围内');selected=''}
+      jumpList=jumpList.filter(key=>next.tasks.some(t=>t.id===key));
+      if(selected&&!pinnedTab&&current()&&next.detail&&!modal){tab=defaultTab(current());pinnedTab=true;}
+    }else if(!pathChanged&&online&&!force&&page!=='connect'&&Math.floor(lastSync/60)===Math.floor(Date.now()/60000)){
+      repaint=false;
+    }
+    data.network=next.network;
+    if(next.routeDiscovered)setTimeout(()=>sync(),120);
+    online=true;offlineIndex=false;problem='';lastSync=Date.now()/1000;
+    if(force)toast('已同步 '+data.tasks.length+' 个任务');
+  }catch(err){if(epoch===token){
+    online=false;problem=err.message;
+    if(err.revoked){resetFrames();if(modal==='compose')closeSheet();offlineIndex=false;selected='';lastSync=0;data={tasks:[]};drafts.clear();modelDrafts.clear();accepted.clear();localIntents.clear();consumed.clear();attachments.clear();recentPhotos.clear();lastSubmit=null}
+  }}
+  finally{
+    loading=false;
+    if(epoch===token&&(id!==selected||refreshAgain||chat!==(page==='chat'))){
+      const again=refreshAgain;refreshAgain=false;
+      if(id&&!selected&&!modal)render();
+      sync(again);return;
+    }
+    if(repaint&&!modal)render();
+    else if($('#message')){renderPrefs();growInput()}
+    plan();
+  }
+}
+async function pair(scan){
+  if(connecting)return;
+  connecting=true;toast('正在连接电脑…');
+  try {
+    const paired=await call(scan?'scan':'pair',scan?{}:{code:$('#code').value.trim()});
+    resetFrames();cacheSession=paired.cacheSession||'';
+    connecting=false;closeSheet();epoch++;demo=false;online=false;problem='';drafts.clear();modelDrafts.clear();accepted.clear();localIntents.clear();consumed.clear();attachments.clear();recentPhotos.clear();projectId='';lastSubmit=null;data={tasks:[]};page='chat';filter=0;search=false;query='';
+    render();window.scrollTo(0,0);toast('配对成功，正在读取任务');await sync(true);
+  }catch(e){toast(e.message);}finally{connecting=false;}
+}
+function uuid(){
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{
+    const b=crypto.getRandomValues(new Uint8Array(1))[0]&15;
+    return (c==='x'?b:(b&3)|8).toString(16);
+  });
+}
+async function submit(){
+  if(sending||mediaBusy)return;
+  const text=$('#message').value.trim(),images=pictures(),t=current(),d=t?.detail;
+  const action=sendMode();
+  if(selected&&!demo&&(d?.cached||checkedTask!==selected))return toast('正在核对电脑进度，请稍后再发送');
+  if(!action||(!online&&!demo))return toast('连接后再发送');
+  if(accepted.has(selected)&&(!d||hintKey(d)!==accepted.get(selected))){
+    accepted.delete(selected);return toast('任务已进入新一轮，请核对草稿和发送方式再点发送');
+  }
+  if(!text&&!images.length)return toast('请输入消息或添加图片');
+  const {pick,model,invalid,revision,editable}=inference();
+  const draft=modelDrafts.get(selected);
+  if(draft&&(draft.revision!==revision||!editable)){
+    modelDrafts.delete(selected);renderPrefs();return toast('发送方式或轮次已变，请核对模型设置后再发送');
+  }
+  if(invalid)return toast('模型或强度已变化，请重新选择');
+  if(pick&&images.length&&!model.images)return toast('该模型不支持图片，请切换模型');
+  const body={id:selected,mode:action,text,images,revision,projectId:selected?'':projectId};
+  if(pick){body.model=pick.model;if(pick.effort)body.effort=pick.effort}
+  const key=JSON.stringify(body);
+  const nonce=lastSubmit?.key===key?lastSubmit.nonce:uuid();
+  lastSubmit={key,nonce};
+  sending=true;growInput();hideMenu();
+  const display=[text,...images.map(()=>'［图片］')].filter(Boolean).join('\n');
+  try{
+    let reply={message:'仅演示，未发送给电脑'};
+    if(demo){
+      if(!selected)reply.id='demo-'+nonce;
+      else if(action==='queue')d.queue.push(display);
+      else{
+        t.status='running';t.stage='user';t.updated=Math.floor(Date.now()/1000);t.summary='模拟指引已记录，打开任务查看。';
+        d.timeline.unshift({type:'user',text:display,time:t.updated});d.actions=['steer','queue'];
+      }
+    }else reply=await call('send',{...body,nonce});
+    if(!selected&&!reply.id)throw Error('未确认新任务，请在任务列表检查');
+    images.forEach((src,i)=>retainPhoto(nonce+':'+i,src));
+    accepted.delete(selected);
+    modelDrafts.delete(selected);
+    if(d)consumed.add(hintKey(d));
+    lastSubmit=null;drafts.delete(selected);attachments.delete(selected);
+    if(!selected){
+      const row={id:reply.id,title:text.slice(0,60)||'图片对话',projectId,project:chosen()?.name||'未归入项目',updated:Math.floor(Date.now()/1000),status:'running',summary:display.slice(0,90),pendingText:display};
+      row.waitingUntil=Date.now()+12000;
+      if(demo)row.detail={revision:reply.id,actions:['steer','queue'],timeline:[{type:'user',text:display}],results:[],queue:[]};
+      data.tasks.unshift(row);selected=reply.id;projectId='';chatSource='';
+    }else{
+      $('#message').value='';
+      if(page==='chat')drawPics();
+    }
+    if(demo||action==='queue'||page!=='chat')toast(reply.message);
+    tab='ideas';pinnedTab=true;pickedMode='';
+    sending=false;closeSheet();render();window.scrollTo(0,0);
+    const stream=$('#chatStream');if(stream)stream.scrollTop=stream.scrollHeight;
+    if(!demo)await sync();
+  }catch(e){toast(e.message)}
+  finally{sending=false;growInput();plan()}
+}
+window.backOrbit=()=>{
+  if($('#zoom')){$('#zoom').remove();return true}
+  if(recording){call('voiceCancel').catch(()=>{});return true}
+  if(sending||mediaBusy)return true;
+  if($('#addMenu')&&!$('#addMenu').hidden){hideMenu();return true}
+  if(modal){closeSheet();return true;}
+  if(returnToChat&&selected){returnToChat=false;page='chat';render();sync();return true}
+  if(selected&&page==='chat'&&chatSource){page=chatSource;chatSource='';render();sync();return true}
+  if(selected){selected='';render();window.scrollTo(0,resumeScroll);plan();return true}
+  if(search&&page!=='connect'){search=false;query='';render();return true;}
+  if(page!=='chat'){page=page==='home'?'chat':'home';render();window.scrollTo(0,0);return true;}
+  return false;
+};
+window.pauseOrbit=value=>{
+  paused=value;
+  if(paused){clearTimeout(timer);checkedTask='';refreshSuggestion()}
+  else if(demo)refreshSuggestion();
+  else sync();
+};
+document.addEventListener('visibilitychange',()=>window.pauseOrbit(document.hidden));
+document.addEventListener('input',e=>{
+  if(e.target.id==='q'){query=e.target.value;folded.clear();$('#list').innerHTML=list();}
+  if(e.target.id==='message'){if(!e.target.value)accepted.delete(selected);drafts.set(selected,e.target.value);growInput()}
+});
+document.addEventListener('paste',e=>{
+  if(e.target.id!=='message')return;
+  const files=[...(e.clipboardData?.files||[])].filter(f=>f.type.startsWith('image/'));
+  if(files.length){e.preventDefault();importFiles(files)}
+});
+document.addEventListener('click',e=>{
+  if(!e.target.closest('#addMenu,[data-act="attach"]'))hideMenu();
+  if(mediaBusy&&!e.target.closest('[data-act="voiceCancel"],[data-act="voiceStop"]'))return;
+  if(e.target.classList.contains('shade'))return closeSheet();
+  const b=e.target.closest('button');if(!b||b.disabled||sending||connecting)return;
+  const {act,id}=b.dataset;
+  switch(act){
+    case 'back':return window.backOrbit();
+    case 'acceptSuggestion':return acceptSuggestion();
+    case 'chat':case 'home':case 'watching':case 'connect':case 'library':
+      page=act;selected='';filter=0;query='';search=false;chatSource='';returnToChat=false;folded.clear();render();window.scrollTo(0,0);return;
+    case 'talk':return talk(id||selected);
+    case 'new':
+      if(page==='chat'&&!selected){$('#message').focus();return}
+      return talk();
+    case 'progress':
+      returnToChat=true;page='home';jumpList=[selected,...data.tasks.filter(x=>x.id!==selected).map(x=>x.id)];
+      tab=defaultTab(current());pinnedTab=false;historyOpen=false;render();window.scrollTo(0,0);sync();return;
+    case 'projects':
+      modal='projects';
+      return sheet('选择项目',`<div class="projectPicker">${[{id:'',name:'独立对话'},...projects()].map(p=>`<button data-act="project" data-id="${esc(p.id)}">${icon(p.id?'folder':'chat',19)}<span class="grow">${esc(p.name)}</span>${projectId===p.id?icon('check',19):''}</button>`).join('')}</div><p class="help">独立对话会使用新的工作目录。选中项目后，Codex 可以在项目主目录中工作。</p>`);
+    case 'project':projectId=id;closeSheet();render();$('#message').focus();return;
+    case 'chooseMode':
+      modal='method';
+      return sheet('发送方式',`<div class="projectPicker">${current().detail.actions.map(a=>`<button data-act="changeSend" data-id="${a}"><span class="grow">${modeNames[a]}<small>${modes[a]}</small></span>${preferred()===a?icon('check',18):''}</button>`).join('')}</div>`);
+    case 'changeSend':
+      if(id!=='continue'&&modelDrafts.delete(selected))toast('排队和即时指引沿用原任务设置');
+      pickedMode=id;closeSheet();render();return;
+    case 'attach':$('#addMenu').hidden=!$('#addMenu').hidden;b.setAttribute('aria-expanded',!$('#addMenu').hidden);return;
+    case 'camera':case 'gallery':case 'clipboard':case 'voice':return media(act);
+    case 'voiceCancel':case 'voiceStop':return call(act).catch(err=>toast(err.message));
+    case 'remove':pictures().splice(Number(id),1);drawPics();return;
+    case 'zoom':return zoom(pictures()[Number(id)]);
+    case 'sentPhoto':{
+      const key=b.dataset.source,thread=selected;
+      if(recentPhotos.has(key))return zoom(recentPhotos.get(key));
+      b.disabled=true;
+      call('photo',{id:thread,key:id}).then(r=>{
+        if(thread!==selected||page!=='chat'||modal||$('#zoom'))return;
+        retainPhoto(key,r.url);zoom(r.url);render();
+      }).catch(e=>toast(e.message)).finally(()=>{b.disabled=false});
+      return;
+    }
+    case 'unzoom':$('#zoom')?.remove();return;
+    case 'otaCheck':case 'otaDownload':case 'otaInstall':case 'otaCancel':return updateAction(act);
+    case 'clearCache':
+      if(!cacheSession)return toast('请先连接电脑');
+      return call('cacheClear',{session:cacheSession}).then(()=>{
+        for(const t of data.tasks)delete t.detail;
+        delete data.detail;data.version='';frames.clear();recentPhotos.clear();
+        toast('对话缓存已清除，保留任务索引和配对');
+      }).catch(e=>toast(e.message));
+    case 'refresh':return sync(true);
+    case 'filter':filter=Number(id);folded.clear();render();window.scrollTo(0,0);return;
+    case 'fold':{
+      const top=b.getBoundingClientRect().top;
+      if(folded.has(id))folded.delete(id);else folded.add(id);
+      render();
+      const row=Array.from(document.querySelectorAll('.group')).find(el=>el.dataset.id===id);
+      if(row)window.scrollBy(0,row.getBoundingClientRect().top-top);
+      return;
+    }
+    case 'foldAll':{
+      const all=groups(),open=all.every(g=>folded.has(g.key));
+      for(const g of all)open?folded.delete(g.key):folded.add(g.key);
+      render();return;
+    }
+    case 'search':search=!search;query='';render();window.scrollTo(0,0);$('#q')?.focus();return;
+    case 'open':case 'results':return showTask(id);
+    case 'phase':tab=id;pinnedTab=true;historyOpen=false;render();return;
+    case 'prev':return showTask(jumpList[jumpList.indexOf(selected)-1],true);
+    case 'next':return showTask(jumpList[jumpList.indexOf(selected)+1],true);
+    case 'watch':{
+      const key='watch_'+id;
+      if(localStorage.getItem(key)){localStorage.removeItem(key);toast('已取消关注');}
+      else {localStorage.setItem(key,'1');toast('已加入关注');}
+      render();return;
+    }
+    case 'view':return view(current().detail.results[Number(id)]);
+    case 'review':
+      if(seen(preview))localStorage.removeItem('seen_'+preview.key);else localStorage.setItem('seen_'+preview.key,'1');
+      closeSheet();render();toast('已更新手机上的核对标记');return;
+    case 'compose':return compose();
+    case 'mode':
+      if(id!=='continue'&&modelDrafts.delete(selected))toast('排队和即时指引沿用原任务设置');
+      mode=id;renderPrefs();document.querySelectorAll('.modes button').forEach(el=>el.classList.toggle('active',el===b));$('#help').textContent=modes[mode];return;
+    case 'quick':$('#message').value=($('#message').value+id).slice(0,12000);drafts.set(selected,$('#message').value);growInput();return;
+    case 'send':return submit();
+    case 'close':return closeSheet();
+    case 'slow':localStorage.setItem('slow',slow()?'no':'yes');render();plan();return;
+    case 'scan':return pair(true);
+    case 'tail':modal='tail';return sheet('Tailscale 连接','<p class="help">输入电脑的 Tailscale IPv4 地址。验证原配对证书后优先使用此地址，无法连接时仍可通过局域网同步。</p><input id="tailip" type="text" maxlength="15" placeholder="100.x.x.x" autocomplete="off" autocorrect="off" spellcheck="false"><button class="primary" data-act="verifyTail">验证并连接</button>');
+    case 'verifyTail':{
+      const address=$('#tailip').value.trim();
+      connecting=true;b.disabled=true;b.textContent='正在验证…';
+      call('tail',{address}).then(()=>{
+        connecting=false;closeSheet();toast('已验证 Tailscale 连接');sync(true);
+      }).catch(e=>{connecting=false;b.disabled=false;b.textContent='验证并连接';toast(e.message)});
+      return;
+    }
+    case 'manual':modal='manual';return sheet('粘贴配对串','<p class="help">在电脑配对页展开“无法扫码”，只粘贴自己电脑上的完整配对串。</p><textarea id="code" rows="4" maxlength="200" placeholder="orbit1|…" autocomplete="off"></textarea><button class="primary" data-act="pair">连接电脑</button>');
+    case 'pair':return pair(false);
+    case 'forget':modal='forget';return sheet('清除本机配对？','<p class="intro">这会清除手机上的凭据和标记。请同时在电脑配对页解除绑定，旧凭据才会失效。</p><button data-act="reset" class="primary">清除并返回演示</button>');
+    case 'reset':call('forget').then(()=>{resetFrames();epoch++;localStorage.clear();drafts.clear();modelDrafts.clear();accepted.clear();localIntents.clear();consumed.clear();attachments.clear();recentPhotos.clear();projectId='';lastSubmit=null;preview=null;demo=true;online=false;lastSync=0;page='chat';filter=0;search=false;query='';problem='';data=samples();closeSheet();render();plan();}).catch(e=>toast(e.message));return;
+  }
+});
+(async()=>{
+  if(native){
+    try{
+      const state=await call('state');
+      cacheSession=state.cacheSession||'';
+      edge=!!state.edge;offlineSpeech=!!state.offlineSpeech;
+      if(state.paired){
+        if(state.cached?.tasks?.length){
+          offlineIndex=true;lastSync=state.cached.time;
+          data={tasks:state.cached.tasks.map(t=>({...t,summary:'上次同步的状态'}))};
+        }
+        demo=false;render();sync();return;
+      }
+    }catch(e){toast(e.message);}
+  }
+  data=samples();render();
+})();
+})();
