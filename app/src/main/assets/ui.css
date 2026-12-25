@@ -217,3 +217,16 @@ input{background:white}textarea:focus,input:focus{border-color:#2b56c5}
 .target{font-weight:600;color:#204899;background:#eff4ff;padding:0 14px;border-radius:24px}
 .projectPicker.machines button{min-height:66px}
 @media(max-width:365px){.chatDock{margin:0 -4px}.welcome h1{font-size:24px}.recents>button{font-size:14px;gap:8px;min-height:48px}#typing button{width:38px}}
+.boardTabs{display:flex;overflow:auto;gap:8px;padding:12px 0;scrollbar-width:none}
+.boardTabs button,.boardToggle{flex:none;background:var(--soft);border-radius:20px;padding:8px 13px;font-size:14px}
+.boardTabs button[aria-pressed=true],.boardToggle[aria-pressed=true]{background:var(--accent);color:white}
+.boardTitle{font-size:16px;margin:18px 0 10px}
+.boardCard{border:1px solid var(--rule);border-radius:17px;margin-bottom:12px;padding:14px 16px 4px}
+.boardCard>button{display:block;text-align:left;width:100%;overflow-wrap:anywhere}
+.boardCard small,.boardCard span{display:block;color:var(--secondary);font-size:13px}
+.boardCard strong{display:block;font-size:17px;margin:5px 0}
+.boardCard span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.boardCard footer{display:flex;justify-content:space-between;align-items:center;color:var(--accent);font-size:13px}
+.boardCard footer button,.boardEdit button{padding:11px 4px;color:var(--accent)}
+.boardCard .due{color:#ae4709}
+.boardEdit button{display:block;width:100%;border-top:1px solid var(--rule)}

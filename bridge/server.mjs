@@ -238,7 +238,7 @@ async function main(){
       lastSync=Date.now();
       lastRoute=viaTail?'Tailscale':'LAN';
       if(viaTail)lastTailSync=lastSync;
-      return incremental?delta.encode(data,args):data;
+      return incremental?delta.encode({...data,tasks:boardTasks(dir,data.tasks)},args):data;
     },
     async photo(args){await ready();return tasks.photo(args)},
     async send(args){await ready();return tasks.send(args)}
@@ -302,3 +302,20 @@ async function main(){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
   main().catch(e=>{console.error(e.message);process.exit(1)});
+
+export function withBoard(tasks,markdown){
+  const byId=new Map();
+  for(const line of markdown.split(/\r?\n/)){
+    const [,category,link,state,,note]=line.split('|').map(x=>x.trim());
+    const match=link?.match(/^\[([^\]]+)\]\(codex:\/\/threads\/([\da-f-]{36})\)$/i);
+    if(match&&category&&state&&note)byId.set(match[2],{category:category.slice(0,50),title:match[1].slice(0,150),state:state.slice(0,40),note:note.slice(0,700)});
+  }
+  return tasks.map(t=>byId.has(t.id)?{...t,board:byId.get(t.id)}:t);
+}
+function boardTasks(dir,tasks){
+  try{
+    const path=readFileSync(join(dir,'board.path'),'utf8').replace(/^\uFEFF/,'').trim();
+    if(!/^[a-z]:[\\/].+\.md$/i.test(path))return tasks;
+    return withBoard(tasks,readFileSync(path,'utf8'));
+  }catch{return tasks}
+}

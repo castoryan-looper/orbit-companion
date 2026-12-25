@@ -1,7 +1,7 @@
 {
   "name": "orbit-companion",
   "private": true,
-  "version": "0.10.1",
+  "version": "0.11.0",
   "engines": {"node": ">=22"},
   "scripts": {"start":"node bridge/server.mjs","test":"node --test tests/tasks.test.mjs tests/delta.test.mjs"},
   "dependencies": {"qrcode-terminal":"0.12.0"}

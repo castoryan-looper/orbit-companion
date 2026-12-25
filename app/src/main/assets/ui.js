@@ -138,7 +138,7 @@ function dropComputer(pc){
     for(const map of [drafts,modelDrafts,attachments,accepted])map.delete(t.id);
   }
   for(const key of Object.keys(localStorage)){
-    if(pc.key&&(key.startsWith('watch_'+pc.key+':')||key.startsWith('seen_'+pc.key+':')))localStorage.removeItem(key);
+    if(pc.key&&(key.startsWith('board_'+pc.key+':')||key.startsWith('watch_'+pc.key+':')||key.startsWith('seen_'+pc.key+':')))localStorage.removeItem(key);
   }
   pc.frames.clear();pc.reads.clear();pc.rows=[];pc.session='';
   localIntents.clear();consumed.clear();recentPhotos.clear();lastSubmit=null;preview=null;
@@ -624,7 +624,52 @@ function groups(){
   return [...map.values()].sort((a,b)=>Number(!!b.busy)-Number(!!a.busy)||a.order-b.order);
 }
 const filtered=()=>groups().filter(g=>!folded.has(g.key)).flatMap(g=>g.items);
+let boardMode=false,boardFilter='全部';
+function workDays(sec){
+  const d=new Date(sec*1000),now=new Date();
+  now.setHours(0,0,0,0);d.setHours(0,0,0,0);
+  let count=0;
+  while(d<now&&count<5){d.setDate(d.getDate()+1);if(d.getDay()%6)count++}
+  return count;
+}
+function boardRows(){
+  return pool().map(t=>{
+    const meta=t.board||{}, key='board_'+t.id;
+    const saved=JSON.parse(localStorage.getItem(key)||'{}');
+    const state=saved.done?'已完成':saved.until>Date.now()?'稍后':needs(t)?'待处理':running(t)||saved.track?'进行中':meta.state||(watching(t)?'已关注':'未归类');
+    const idle=workDays(t.updated),wait=/阻塞|^待|等待/.test(state);
+    const quiet=/已完成|阶段完成|已交付|已检查|候选|暂停|稍后|取消|未归类/.test(state);
+    const rank=quiet?0:needs(t)?4:wait&&idle>=2?3:idle>=5?2:0;
+    return {t,state,rank,category:meta.category||t.project||'其他',title:meta.title||t.title,note:meta.note||t.summary||'',quiet};
+  }).filter(x=>!search||[x.title,x.category,x.note,x.state,x.t.title].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a,b)=>b.rank-a.rank||Number(a.quiet)-Number(b.quiet)||b.t.updated-a.t.updated);
+}
+function boardTabs(){
+  const rows=boardRows(),n=rows.filter(r=>r.rank).length;
+  const items=['全部','需跟进','已收起',...new Set(rows.map(r=>r.category))];
+  if(!items.includes(boardFilter))boardFilter='全部';
+  return '<div class="boardTabs">'+items.map(x=>'<button data-act="boardFilter" data-id="'+esc(x)+'" aria-pressed="'+(boardFilter===x)+'">'+esc(x)+(x==='需跟进'?' '+n:'')+'</button>').join('')+'</div>';
+}
+function boardList(){
+  const rows=boardRows(),urgent=rows.filter(x=>x.rank).slice(0,3);
+  const card=x=>{
+    const id=esc(x.t.id);
+    return '<article class="boardCard"><button data-act="open" data-id="'+id+'"><small>'+esc(x.category)+(multi()?' · '+esc(nameOf(computers.get(x.t.computer))):'')+' · '+age(x.t.updated)+'</small><strong>'+esc(x.title)+'</strong><span>'+esc(x.note)+'</span></button><footer><b class="'+(x.rank?'due':'')+'">'+esc(x.state)+'</b><button data-act="boardEdit" data-id="'+id+'">管理 ›</button></footer></article>';
+  };
+  let out='';
+  if(boardFilter==='全部'&&urgent.length)out='<h2 class="boardTitle">优先跟进</h2>'+urgent.map(card).join('');
+  const groups=new Map();
+  for(const x of rows){
+    if(boardFilter==='全部'?urgent.includes(x)||x.quiet:boardFilter==='需跟进'?!x.rank:boardFilter==='已收起'?!x.quiet:x.category!==boardFilter)continue;
+    if(!groups.has(x.category))groups.set(x.category,[]);
+    groups.get(x.category).push(x);
+  }
+  for(const [name,items] of groups)out+='<h2 class="boardTitle">'+esc(name)+' · '+items.length+'</h2>'+items.map(card).join('');
+  return (out||empty('暂无匹配任务','可从「已收起」加入任务，或查看其他分类'))+'<p class="sub">按最近对话估算，等待满 2 个、推进中满 5 个工作日提醒。未归类及已结束的事项默认收起。</p>';
+}
+
 function list(){
+  if(boardMode&&page==='home')return boardList();
   if(page==='watching'&&!pool().length)return empty('还没有关注的任务','点任务右下角的书签，把它留在这里。');
   const sections=groups();
   if(!sections.length)return empty(loading?'正在同步…':problem&&!data.tasks.length?'暂时无法读取任务':page==='library'?'暂无可查看的成果':'没有符合条件的任务',search?'试试其他任务名或项目名':'');
@@ -643,6 +688,7 @@ function list(){
     }).join('');
 }
 function tabs(){
+  if(boardMode&&page==='home')return boardTabs();
   const items=pool(),pending=items.filter(needs).length;
   if(page==='library')return '';
   return `<div class="filters">${filters.slice(0,4).map(([name,f],i)=>`<button data-act="filter" data-id="${i}" class="${i===filter?'active':''}" aria-pressed="${i===filter}">${name}<b>${items.filter(f).length}</b></button>`).join('')}</div>
@@ -650,13 +696,13 @@ function tabs(){
 }
 function home(){
   const title=page==='watching'?'关注':page==='library'?'成果':'任务';
-  return `<header class="listHead"><div class="row"><h1>${title}</h1>${demoPill()}</div><div class="row tools">${btn('search',search?'close':'search',search?'关闭搜索':'搜索任务')}${btn('refresh','refresh','刷新')}</div></header>
+  return `<header class="listHead"><div class="row"><h1>${title}</h1>${page==='home'?'<button class="boardToggle" data-act="boardToggle" aria-pressed="'+boardMode+'">'+(boardMode?'列表':'看板')+'</button>':''}${demoPill()}</div><div class="row tools">${btn('search',search?'close':'search',search?'关闭搜索':'搜索任务')}${btn('refresh','refresh','刷新')}</div></header>
     ${machineTabs()}<div id="warnings">${warn()}</div>
     ${search?'<input id="q" type="search" value="'+esc(query)+'" placeholder="搜索任务或项目" autocomplete="off">':''}
     <div id="counts">${tabs()}</div>
     <div id="list">${list()}</div>`;
 }
-let installedVersion="0.10.1";
+let installedVersion="0.11.0";
 let updateInfo=null,updateStep='',updateMessage='',updatePercent=0;
 function updateCard(){
   const u=updateInfo,checking=updateStep==='checking',downloading=updateStep==='downloading';
@@ -1168,6 +1214,20 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b||b.disabled||sending||connecting)return;
   const {act,id}=b.dataset;
   switch(act){
+    case 'boardToggle':boardMode=!boardMode;boardFilter='全部';render();return;
+    case 'boardFilter':boardFilter=id;render();return;
+    case 'boardEdit':{
+      const t=data.tasks.find(x=>x.id===id);if(!t)return;
+      modal='board';
+      sheet(t.board?.title||t.title,'<div class="boardEdit"><p>'+esc(t.board?.note||t.summary)+'</p><p class="sub">以下设置仅保存在本机，不改变电脑任务。</p>'+[['track','加入跟进'],['later','稍后 3 天'],['done','标记完成'],['reset','恢复自动判断']].map(([action,label])=>'<button data-act="boardSave" data-id="'+esc(id)+'" data-choice="'+action+'">'+label+'</button>').join('')+'</div>');return;
+    }
+    case 'boardSave':{
+      const choice=b.dataset.choice,key='board_'+id;
+      if(choice==='reset')localStorage.removeItem(key);
+      else localStorage.setItem(key,JSON.stringify(choice==='done'?{done:true}:choice==='later'?{until:Date.now()+259200000}:{track:true}));
+      closeSheet();render();toast('已更新本机看板');return;
+    }
+
     case 'back':return window.backOrbit();
     case 'acceptSuggestion':return acceptSuggestion();
     case 'chat':case 'home':case 'watching':case 'connect':case 'library':
