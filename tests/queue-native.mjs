@@ -13,5 +13,5 @@ const desktop=new Rpc(),rpc=new Rpc();try{
  desktop.close();await new Promise(r=>setTimeout(r,1000));await d.tick();const state=d.records.get(nonce).state;assert.equal(state,'started');assert.equal((await rpc.call('thread/queue/list',{threadId:id})).data.length,0);
  const started=d.records.get(nonce).turnId;await d.tick();assert.equal(d.records.get(nonce).turnId,started);
  assert.notEqual(started,turn.id);let last;for(let i=0;i<30;i++){last=await tasks.turn(id);if(last?.id===started)break;await new Promise(r=>setTimeout(r,200));}assert.equal(last?.id,started);console.log(JSON.stringify({nativeQueueStart:true,writerLockPreserved:true,queueConsumedOnce:true,lastTurnStatus:last?.status,modelExecution:'local fixture only'}));
- await rpc.call('turn/interrupt',{threadId:id,turnId:started}).catch(()=>{});
+ await rpc.call('turn/interrupt',{threadId:id,turnId:started}).catch(()=>{});const again=await tasks.enqueue({threadId:id,input:[{type:'text',text:'Queued local fixture',text_elements:[]}],clientUserMessageId:nonce});assert.equal(again.duplicate,true);assert.equal((await rpc.call('thread/queue/list',{threadId:id})).data.length,0);console.log('Consumed submission receipt prevents re-enqueue');
 }finally{desktop.close();rpc.close();stub.closeAllConnections();stub.close()}

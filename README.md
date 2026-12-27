@@ -1,8 +1,8 @@
-# Orbit 0.14.1
+# Orbit 0.14.2
 
 面向个人使用的 Android 测试版和 Windows 配套程序。电脑端仍运行 Codex。Android 端可同步进度、查看回复和文件差异、在原任务补充指引。独立开发，与官方客户端没有隶属关系。产品取舍、验收指标和随身设备路线见 [PLAN.md](PLAN.md)。
 
-## 0.14.1：队列自动调度与可见执行状态
+## 0.14.2：队列自动调度与可见执行状态
 
 修复0.14.0仅入队、空闲任务不启动的问题。新提交的排队消息在授权范围内每5秒检查：运行中等待，空闲且可接管时使用原生`thread/queue/start`启动。原生写锁仍然有效，被桌面占用会显示等待原因，不关闭桌面、不删锁、不复制消息另起一轮。
 
@@ -20,7 +20,7 @@
 
 ## 启用电脑端省流预览
 
-安装配套Windows 0.14.1并保留配对。已有FFmpeg可设置`ORBIT_FFMPEG`；否则在电脑运行`Enable-MediaPreview.cmd`（需要Python，缺少组件时安装固定版本imageio-ffmpeg 0.6.0），再重启Orbit。路径保存在本机用户的`%LOCALAPPDATA%\OrbitCompanion\media-ffmpeg.path`，不会随发布包上传。发布包不捆绑第三方FFmpeg二进制。编码任务最多同时一个、最长10分钟，视频预览超过128 MiB会中止并提示，不静默截短视频。缓存为临时派生文件，实例内最多保留8项，使用时清理超龄或超过256 MiB的结果，服务清理时删除。
+安装配套Windows 0.14.2并保留配对。已有FFmpeg可设置`ORBIT_FFMPEG`；否则在电脑运行`Enable-MediaPreview.cmd`（需要Python，缺少组件时安装固定版本imageio-ffmpeg 0.6.0），再重启Orbit。路径保存在本机用户的`%LOCALAPPDATA%\OrbitCompanion\media-ffmpeg.path`，不会随发布包上传。发布包不捆绑第三方FFmpeg二进制。编码任务最多同时一个、最长10分钟，视频预览超过128 MiB会中止并提示，不静默截短视频。缓存为临时派生文件，实例内最多保留8项，使用时清理超龄或超过256 MiB的结果，服务清理时删除。
 
 ## 远程媒体与带宽
 
@@ -81,7 +81,7 @@ Tailscale没有对所有连接统一的固定视频带宽上限。速度取决�
 
 ## 第一次使用
 
-1. 将完整包 `Orbit-0.14.1-ARM64.apk` 或轻量包 `Orbit-0.14.1.apk` 传到兼容的 Android 8.0 及以上手机，确认文件来源后安装。请使用较新的 Android System WebView。未配对时显示演示任务和示例模型。电脑也能打开 `Orbit-preview.html` 离线体验演示。
+1. 将完整包 `Orbit-0.14.2-ARM64.apk` 或轻量包 `Orbit-0.14.2.apk` 传到兼容的 Android 8.0 及以上手机，确认文件来源后安装。请使用较新的 Android System WebView。未配对时显示演示任务和示例模型。电脑也能打开 `Orbit-preview.html` 离线体验演示。
 2. Windows 电脑打开已登录的 Codex，确认能看到任务。需要 Node.js 22 和 Windows PowerShell 5.1。把 `Orbit-Windows.zip` 完整解压后双击 `Start-Orbit.cmd`。在源码目录也能直接双击同名文件，使用随 npm 安装的二维码模块。
 3. 手机与电脑接入同一个可信局域网。若有多个地址，在命令窗口选择手机能访问的那个。出门后如需用蜂窝网络，请先让电脑和手机加入同一个私有 VPN，再选择对应的私网 IPv4 地址，使用该地址配对。无需也不应把端口映射到公网。
 4. 电脑浏览器会显示配对页。若浏览器没有自动打开，就在本机使用窗口打印的链接。手机进入「连接 → 扫描电脑配对码」。也可在电脑展开复制配对串，再在手机「粘贴配对串」。二维码三分钟内有效，刷新会替换旧码。不要分享页面地址、截图或配对串。
@@ -136,7 +136,7 @@ Tailscale没有对所有连接统一的固定视频带宽上限。速度取决�
 - `.\\tests\\transport.ps1` 在本机用 Java 编译实际的网络及扫码校验代码，需要 Gradle 本地缓存中的 org.json 测试依赖。该测试使用回环地址，验证二维码解码、固定证书、一次性配对、中文收发和撤销。
 - `node tests/chat.mjs` 在隔离目录中测试独立会话、项目归属、图片发送和回看。先运行 `powershell.exe -NoProfile -File tests/synth-voice.ps1` 再执行传输测试，还会核对本机中文合成语音的转写。
 - `node tests/ui.cjs`、`node tests/native-flow.cjs`、`node tests/multimodal.cjs`、`node tests/offline.cjs`、`node tests/suggestions.cjs` 需要 Chrome 及 playwright-core，可用 `PLAYWRIGHT_DIR` 指向本机模块。通过后执行 `python tools/package.py`，生成离线演示、Windows 配套包、源码包及摘要。该脚本同时核对 APK 内页面与源码一致。
-- `.\build.ps1 -Edge -UseLocalTail` 生成专供本机已配对设备使用的 `Orbit-0.14.1-OnePlus.apk`。除模型和合成测试音频外，仅附带本机公开证书指纹和 Tailscale 地址，指纹匹配后才使用提示。通用版不带本机地址。
+- `.\build.ps1 -Edge -UseLocalTail` 生成专供本机已配对设备使用的 `Orbit-0.14.2-OnePlus.apk`。除模型和合成测试音频外，仅附带本机公开证书指纹和 Tailscale 地址，指纹匹配后才使用提示。通用版不带本机地址。
 - 发布使用 `.\Publish-Orbit.ps1`。它要求干净的 Git 工作区、与已发布版本一致的签名、GitHub 仓库写入权限和 Python requests。发布时复核版本、签名及白名单，推送 main 与版本标签，上传到草稿 Release，逐个核对摘要再公开。参见 [RELEASE.md](RELEASE.md)。
 
 接口参考见 [OpenAI App Server](https://learn.chatgpt.com/docs/app-server)。实验队列按本机 Codex 生成的协议类型实现，升级后可重新运行隔离测试。

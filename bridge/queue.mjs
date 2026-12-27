@@ -11,9 +11,9 @@ export class QueueDispatcher {
   save(){if(!this.file)return;mkdirSync(dirname(this.file),{recursive:true});const tmp=this.file+'.tmp';writeFileSync(tmp,JSON.stringify({owner:this.owner,records:[...this.records.values()]}));renameSync(tmp,this.file);}
   valid(){if(this.scope()!==this.owner){this.records.clear();this.owner=this.scope();this.save();}return !!this.owner&&this.enabled();}
   clear(){this.records.clear();this.owner=this.scope();this.save();}
-  prepare(id,nonce){if(!this.valid())throw Error('Pairing unavailable');if(this.records.has(nonce))return;
+  prepare(id,nonce,signature){if(!this.valid())throw Error('Pairing unavailable');const old=this.records.get(nonce);if(old){if(old.id!==id||(old.signature&&signature&&old.signature!==signature))throw Error('Queue identity conflict');return false;}
     if(this.records.size>=512){for(const [k,r] of this.records)if(['started','missing','scope'].includes(r.state)){this.records.delete(k);if(this.records.size<400)break;}}
-    if(this.records.size>=512)throw Error('Queue journal full');this.records.set(nonce,{id,nonce,state:'preparing',at:this.now()});this.save();}
+    if(this.records.size>=512)throw Error('Queue journal full');this.records.set(nonce,{id,nonce,signature,state:'preparing',at:this.now()});this.save();return true;}
   accepted(nonce,qid){const r=this.records.get(nonce);if(r){r.qid=qid;r.state='queued';this.save();}}
   state(r,state){r.state=state;r.at=this.now();this.save();this.tasks.cache?.delete(r.id);this.tasks.recent?.delete(r.id);}
   describe(id,queue=[]){const rows=[...this.records.values()].filter(r=>r.id===id);const head=queue[0];let r=head&&rows.find(r=>r.qid===head.id||r.nonce===head.clientUserMessageId);

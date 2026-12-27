@@ -440,7 +440,11 @@ export class Tasks {
     }catch{throw new Fault(threadId?'未确认首条消息，请先在任务列表检查，避免重复创建':'未能新建对话，请检查电脑端连接和项目',502)}
   }
   async enqueue(params){
-    this.dispatcher?.prepare(params.threadId,params.clientUserMessageId);
+    if(this.dispatcher&&!this.dispatcher.prepare(params.threadId,params.clientUserMessageId,digest(JSON.stringify(params)))){
+      const old=this.dispatcher.records.get(params.clientUserMessageId);
+      if(!old?.qid)throw new Fault('原提交结果待核对，未重复入队。请先检查历史和队列',409);
+      return {queuedSubmission:{id:old.qid},duplicate:true};
+    }
     const result=await this.rpc.call('thread/queue/add',params);
     this.dispatcher?.accepted(params.clientUserMessageId,result.queuedSubmission?.id);
     return result;
@@ -498,7 +502,8 @@ export class Tasks {
           }catch{throw new Fault('已更新后续模型，未确认指引入队，请核对队列后再试',502)}
           return {message:'已为后续轮次切换模型并排队，本轮保持不变'};
         }
-        await this.enqueue(params);
+        const queued=await this.enqueue(params);
+        if(queued.duplicate)return {message:'这条消息已有提交记录，未重复入队；请查看当前执行状态'};
         return {message:this.dispatcher?'已排队，将在任务空闲且可接管时启动':'已写入 Codex 队列，尚未确认执行'};
       }
       if(d.detached) {
