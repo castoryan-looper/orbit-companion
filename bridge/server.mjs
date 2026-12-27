@@ -9,7 +9,7 @@ import {createRequire} from 'node:module';
 import {networkInterfaces} from 'node:os';
 import {createInterface} from 'node:readline/promises';
 import {isIPv4} from 'node:net';
-import {Rpc} from './rpc.mjs';
+import {Rpc,OrbitRpc} from './rpc.mjs';
 import {Tasks,Fault} from './tasks.mjs';
 import {activityReader} from './desktop.mjs';
 import {gzipSync} from 'node:zlib';
@@ -155,8 +155,8 @@ export function desktopScope(dir){
 }
 async function connect(){
   const proxy=new Rpc();
-  try{await proxy.open(true);return proxy}
-  catch{const rpc=new Rpc();await rpc.open(false);return rpc}
+  try{await proxy.open(true);return new OrbitRpc(proxy)}
+  catch{const rpc=new Rpc();await rpc.open(false);return new OrbitRpc(rpc)}
 }
 async function main(){
   qrLib();
@@ -209,6 +209,7 @@ async function main(){
   async function ready(){
     if(rpc.closed){
       reconnecting??=connect().then(next=>{
+        rpc.transfer(next);
         tasks.attach(rpc=next);
       }).finally(()=>{reconnecting=null});
       await reconnecting;

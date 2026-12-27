@@ -166,6 +166,7 @@ export class Tasks {
   attach(rpc){
     if(this.rpc)this.rpc.onPrediction=null;
     this.rpc=rpc;this.catalog=null;this.usage=null;
+    if(rpc.writers)rpc.busy=id=>this.busy.has(id)||this.dispatcher?.locked.has(id);
     rpc.onPrediction=event=>this.suggestions.event(event);
     rpc.onApprovalNeeded=id=>this.dispatcher?.approval(id);
     this.invalidate();

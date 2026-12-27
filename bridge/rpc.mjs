@@ -76,3 +76,80 @@ export class Rpc {
   }
   close() { this.child?.stdin.end(); this.child?.kill(); }
 }
+
+// Keep the read connection alive. Each Orbit-owned writer gets a separate
+// stdio process: unsubscribing alone does not release the native writer lock.
+export class OrbitRpc {
+  writers=new Map();
+  constructor(reader,openWriter=async()=>{const w=new Rpc();await w.open(false);return w}){
+    this.reader=reader;this.openWriter=openWriter;
+    reader.onPrediction=e=>this.onPrediction?.(e);
+    reader.onApprovalNeeded=id=>this.onApprovalNeeded?.(id);
+    this.timer=setInterval(()=>this.sweep(),1500);this.timer.unref();
+  }
+  get proxy(){return this.reader.proxy}
+  get closed(){return this.reader.closed}
+  transfer(next){
+    clearInterval(this.timer);this.stopped=true;
+    next.writers=this.writers;
+    this.writers=new Map();
+    for(const w of next.writers.values()){
+      w.rpc.onPrediction=e=>next.onPrediction?.(e);
+      w.rpc.onApprovalNeeded=id=>next.onApprovalNeeded?.(id);
+    }
+  }
+  async call(method,args,ms){
+    const id=args?.threadId;
+    if(['thread/start','thread/fork','thread/resume'].includes(method)){
+      if(method==='thread/resume'&&this.writers.has(id))throw Error('already has an active writer');
+      const rpc=await this.openWriter();
+      rpc.onPrediction=e=>this.onPrediction?.(e);
+      rpc.onApprovalNeeded=k=>this.onApprovalNeeded?.(k);
+      try{
+        const result=await rpc.call(method,args,ms);
+        const key=result.thread?.id;
+        if(!key||this.writers.has(key)||this.stopped)throw Error('Writer unavailable');
+        this.writers.set(key,{rpc,seq:0,pending:0,idle:0});
+        return result;
+      }catch(e){rpc.close();throw e}
+    }
+    const w=this.writers.get(id);
+    if(w){
+      const mutate=!['thread/read','thread/items/list','thread/turns/list','thread/queue/list'].includes(method);
+      if(mutate){w.seq++;w.idle=0}
+      w.pending++;
+      try{return await w.rpc.call(method,args,ms)}finally{w.pending--}
+    }
+    const result=await this.reader.call(method,args,ms);
+    if(method==='thread/list')await Promise.all(result.data.map(async row=>{
+      const own=this.writers.get(row.id);if(!own)return;
+      try{
+        const {thread}=await own.rpc.call('thread/read',{threadId:row.id},3000);
+        if(this.writers.get(row.id)===own){
+          row.status=thread.status;row.canAcceptDirectInput=thread.canAcceptDirectInput;
+        }
+      }catch{}
+    }));
+    return result;
+  }
+  async sweep(){
+    await Promise.all([...this.writers].map(async([id,w])=>{
+      if(w.rpc.closed){this.writers.delete(id);return}
+      if(w.checking||w.pending||this.busy?.(id))return;
+      w.checking=true;const seq=w.seq;
+      try{
+        const {thread}=await w.rpc.call('thread/read',{threadId:id},4000);
+        if(!['idle','systemError'].includes(thread.status?.type)){w.idle=0;return}
+        if(w.seq!==seq||w.pending||this.busy?.(id)||this.writers.get(id)!==w)return;
+        if(++w.idle<2)return;
+        this.writers.delete(id);
+        w.rpc.close();
+      }catch{w.idle=0}finally{w.checking=false}
+    }));
+  }
+  close(){
+    this.stopped=true;clearInterval(this.timer);
+    for(const w of this.writers.values())w.rpc.close();
+    this.writers.clear();this.reader.close();
+  }
+}
