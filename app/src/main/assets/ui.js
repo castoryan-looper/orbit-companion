@@ -134,7 +134,7 @@ function dropComputer(pc){
   if(current()?.computer===pc.key){selected='';checkedTask='';closePicker();closeSheet();page='home'}
   computers.delete(pc.key);
   for(const t of pc.rows){
-    for(const map of [drafts,modelDrafts,attachments,accepted])map.delete(t.id);
+    for(const map of [drafts,modelDrafts,attachments,accepted,olderHistory,modeChoices])map.delete(t.id);
   }
   for(const key of Object.keys(localStorage)){
     if(pc.key&&(key.startsWith('board_'+pc.key+':')||key.startsWith('watch_'+pc.key+':')||key.startsWith('seen_'+pc.key+':')))localStorage.removeItem(key);
@@ -200,18 +200,18 @@ function zoom(url){
   const layer=document.createElement('button');layer.id='zoom';layer.dataset.act='unzoom';layer.setAttribute('aria-label','关闭大图');
   layer.innerHTML=`<img alt="图片预览" src="${esc(url)}">${icon('close',25)}`;document.body.appendChild(layer);
 }
-const fileThumbs=new Map(),filePending=new Set();
+const fileThumbs=new Map(),filePending=new Set(),coverAttempts=new Map();
 function fileOf(key){
   const d=current()?.detail;
   if(!d||d.cached)return;
-  for(const row of [...d.results||[],...d.messages||[]]){
+  for(const row of [...d.results||[],...d.messages||[],...(olderHistory.get(selected)?.rows||[])]){
     const f=row.files?.find(x=>x.key===key);if(f)return f;
   }
 }
 function fileCards(row){
   return (row.files||[]).map(f=>{
     const visual=f.kind==='image'||f.kind==='video',src=fileThumbs.get(f.key);
-    const action={image:'查看原图',video:'播放视频',pdf:'阅读 PDF',file:'下载文件'}[f.kind];
+    const action={image:'查看省流预览',video:'播放省流预览',pdf:'阅读 PDF',file:'下载文件'}[f.kind];
     const size=f.size<1048576?Math.max(1,Math.round(f.size/1024))+' KB':(f.size/1048576).toFixed(1)+' MB';
     const badge=visual?'<span class="orbitCover">'+(src&&src!=='failed'?'<img alt="" src="'+esc(src)+'">':'')+'<i>'+(f.kind==='video'?'▶':src?'':icon('photo',24))+'</i></span>':'';
     return '<button class="orbitFile" data-act="viewFile" data-id="'+esc(f.key)+'"'+(visual&&!src?' data-cover="1"':'')+'>'+badge+
@@ -228,7 +228,10 @@ async function loadCover(){
     if(!f)continue;
     fetchingCover=true;filePending.add(key);
     try{
-      const src=fileThumbs.get(key)||(await remote(pc,'fileThumb',{...f,id:current().rawId})).src;
+      const reply=fileThumbs.has(key)?{src:fileThumbs.get(key)}:await remote(pc,'fileThumb',{...f,id:current().rawId});
+      if(reply.pending){const n=(coverAttempts.get(key)||0)+1;coverAttempts.set(key,n);if(n>=6)fileThumbs.set(key,'failed');await new Promise(r=>setTimeout(r,1500));continue;}
+      if(reply.unavailable)throw Error('preview unavailable');
+      const src=reply.src;
       if(thread!==selected||!fileOf(key)||!src?.startsWith('data:image/jpeg;base64,'))continue;
       fileThumbs.set(key,src);if(fileThumbs.size>24)fileThumbs.delete(fileThumbs.keys().next().value);
       for(const node of document.querySelectorAll('.orbitFile[data-cover]')){
@@ -253,16 +256,19 @@ function bubble(m){
     const src=recentPhotos.get(photoKey(p.source||p.key));
     return `<button data-act="sentPhoto" data-id="${esc(p.key)}" data-source="${esc(p.source||p.key)}">${src?`<img alt="图片 ${i+1}" src="${esc(src)}">`:icon('photo',18)+' 图片 '+(i+1)}</button>`;
   }).join('');
-  return `<div class="bubble ${m.role==='user'?'user':'reply'}">${photos?'<div class="sentPics">'+photos+'</div>':''}${m.role==='user'?esc(m.text):orbitMarkdown(m.text)+fileCards(m)}</div>`;
+  if(m.kind==='operation')return '<details class="chatOperation"><summary>执行记录</summary><p>'+esc(m.text)+'</p></details>';
+  return `<div class="bubble ${m.kind==='progress'?'publicProgress ':''}${m.role==='user'?'user':'reply'}">${m.kind==='progress'?'<small>进度</small>':''}${photos?'<div class="sentPics">'+photos+'</div>':''}${m.role==='user'?esc(m.text):orbitMarkdown(m.text)+fileCards(m)}</div>`;
 }
 const projects=()=>data.projects||(demo?[...new Set(data.tasks.map(t=>t.project))].map(name=>({name,id:name})):[]);
 const chosen=()=>projects().find(p=>p.id===projectId);
 const hasDraft=()=>!!(drafts.get(selected)?.trim()||pictures().length);
 const nav=()=>`<nav>${[['chat','chat','对话'],['home','tasks','任务'],['watching','watch','关注'],['library','results','成果'],['connect','pc','连接']].map(([act,ico,name])=>`<button data-act="${act}" class="${page===act?'active':''}">${icon(ico,22)}${name}</button>`).join('')}</nav>`;
+const modeChoices=new Map();
 function preferred(){
   if(!selected)return 'new';
   const actions=current()?.detail?.actions||[];
-  return ['continue','queue','steer'].find(a=>actions.includes(a))||'';
+  const choice=modeChoices.get(selected);
+  return choice&&actions.includes(choice)?choice:(actions.includes('queue')?'queue':'');
 }
 // A suggestion belongs to one completed turn. It is never part of the draft
 // until explicitly accepted. Only show a prediction supplied by the computer.
@@ -332,7 +338,7 @@ function renderPrefs(){
   const row=$('#preferences');if(!row)return;
   const {d,list,editable,model,effort,base,pick,invalid,action}=inference();
   const name=pick?(model?.name||'重新选择'):(d?.model?(base?.name||d.model):'模型 · 默认');
-  const method=selected?(action?'<small>'+modeNames[action]+'</small>':d?'<small>当前仅可查看</small>':''):'';
+  const method=selected?(action?'<button data-act="sendModes" class="sendMethod">'+modeNames[action]+' ▾</button>':d?.actions?.length?'<button data-act="sendModes">选择发送方式 ▾</button>':d?'<small>当前仅可查看</small>':''):'';
   const control=(key,act,aria,text,val)=>`<button type="button" id="${key}" data-act="${act}" value="${esc(val||'')}" aria-label="${aria}，${esc(text)}" aria-haspopup="dialog" class="${invalid?'invalid':pick?'chosen':''}"><span>${esc(text)}</span>${icon('down',14)}</button>`;
   const available=!!action&&list.length;
   const controls=available?control('modelSelect','models','选择模型',name,pick?.model)+
@@ -340,7 +346,7 @@ function renderPrefs(){
     action&&online&&Array.isArray(data.models)?'<button data-act="reloadModels">重新获取模型</button>':'';
   let notice='';
   if(pick){
-    if(!editable)notice='已预选，等待接续。当前轮次不会切换。';
+    if(!editable)notice='排队沿用任务模型；如需切换，可明确选择接续或新建分支。';
     else if(action==='queue')notice='新模型从队列的下一轮开始使用。';
     else notice='发送后使用所选模型和思考强度。';
   }
@@ -516,6 +522,18 @@ async function media(action){
     growInput();plan();
   }
 }
+const olderHistory=new Map();
+async function loadOlder(){
+ const t=current(),d=t?.detail;if(!t||d?.cached||!owner()?.online)return;
+ let h=olderHistory.get(t.id)||{rows:[],cursor:d.historyCursor};if(!h.cursor||h.loading)return;
+ h.loading=true;olderHistory.set(t.id,h);const id=t.id,pc=owner(),stream=$('#chatStream'),before=stream?.scrollHeight||0,top=stream?.scrollTop||0;
+ try{
+  const res=await remote(pc,'history',{id:t.rawId,cursor:h.cursor});
+  h.rows=[...res.messages,...h.rows];h.cursor=res.nextCursor;h.loading=false;
+  if(olderHistory.size>24)olderHistory.delete(olderHistory.keys().next().value);
+  if(selected===id){render();if(stream)stream.scrollTop=top+stream.scrollHeight-before;}
+ }catch(e){toast('较早记录未加载，请确认电脑端已更新后重试');}finally{h.loading=false;}
+}
 function chatBody(t){
   if(!t){
     const tasks=[...data.tasks].sort((a,b)=>b.updated-a.updated).slice(0,3);
@@ -529,11 +547,15 @@ function chatBody(t){
   }
   const d=t.detail;
   if(!d)return t.pendingText?`<div class="bubble user">${esc(t.pendingText)}</div><p class="sub">正在同步新对话…</p>`:empty(data.detailError?'暂时无法读取对话':'正在同步对话…');
-  const rows=d.messages?.length?d.messages:d.historyUnavailable&&d.previousMessages?.length?d.previousMessages:d.timeline.filter(i=>i.type==='user'||i.type==='answer').reverse().map(i=>({role:i.type==='user'?'user':'assistant',text:i.text}));
-  const update=d.timeline.find(i=>!i.older&&['agent','plan','tool','file'].includes(i.type));
-  return rows.map(bubble).join('')+
-    (t.status!=='done'||!rows.length?`<button class="progressLine" data-act="progress">${mark(t)}<span>${esc(update?.text||labels[t.status])}</span>${icon('next',16)}</button>`:'')+
-    d.queue.map(q=>`<div class="bubble user">${esc(q)}<small>已排队</small></div>`).join('');
+  const base=d.messages?.length?d.messages:d.historyUnavailable&&d.previousMessages?.length?d.previousMessages:d.timeline.filter(i=>['user','agent','answer','plan','tool','file'].includes(i.type)).reverse().map(i=>({role:i.type==='user'?'user':'assistant',kind:['agent','plan'].includes(i.type)?'progress':['tool','file'].includes(i.type)?'operation':'answer',text:i.text}));
+  const archive=olderHistory.get(t.id),rows=[...(archive?.rows||[]),...base];
+  const unique=new Map();for(const row of rows)unique.set(row.key||JSON.stringify([row.role,row.kind,row.text]),row);
+  const cursor=archive?archive.cursor:d.historyCursor;
+  return (cursor?'<button class="loadHistory" data-act="olderHistory">'+(archive?.loading?'正在加载…':'加载更早的对话')+'</button>':'')+
+    [...unique.values()].map(bubble).join('')+
+    (d.historyUnavailable?'<p class="sub">部分历史暂不可用，请刷新</p>':'')+
+    (t.status!=='done'?'<p class="sub liveStatus">'+esc(labels[t.status])+'</p>':'')+
+    d.queue.map(q=>`<div class="bubble user">${esc(q)}<small>已排队 · 尚未确认执行</small></div>`).join('');
 }
 function renderChat(){
   const t=current(),id=selected||'new-'+target;
@@ -542,7 +564,7 @@ function renderChat(){
     $('#app').innerHTML=`<section class="chatPage"><header id="chatHead"></header><div id="chatWarning"></div><div id="chatStream" data-id="${esc(id)}"></div><div class="chatDock">${inputBar()}</div></section>`;
     drawPics();
   }
-  $('#chatHead').innerHTML=t?`${btn('back','back','返回')}<div class="grow"><h2 class="ellipsis">${esc(t.title)}</h2><div class="sub ellipsis">${multi()?esc(nameOf(owner()))+' · ':''}${esc(t.project)} · ${labels[t.status]}</div></div>${btn('progress','tasks','查看任务进度')}${btn('new','edit','新对话')}`:
+  $('#chatHead').innerHTML=t?`${btn('back','back','返回')}<div class="grow"><h2 class="ellipsis">${esc(t.title)}</h2><div class="sub ellipsis">${multi()?esc(nameOf(owner()))+' · ':''}${esc(t.project)} · ${labels[t.status]}</div></div>${btn('refresh','refresh','刷新对话')}${btn('new','edit','新对话')}`:
     `<div class="row"><h2 class="wordmark"><img src="orbit.svg" width="30" height="30" alt="">Orbit</h2>${demoPill()}</div>${btn('new','edit','新对话')}`;
   $('#chatWarning').innerHTML=warn();
   $('#nav').innerHTML=t?'':nav();
@@ -555,7 +577,7 @@ function renderChat(){
 }
 function talk(id=''){
   if(id&&!data.tasks.some(t=>t.id===id))return;
-  chatSource=selected&&page!=='chat'?page:'';
+  chatSource=page!=='chat'?page:'';
   checkedTask='';page='chat';selected=id;filter=0;search=false;query='';returnToChat=false;
   if(!id&&!hasDraft())projectId='';
   render();sync();
@@ -688,7 +710,7 @@ function home(){
     <div id="counts">${tabs()}</div>
     <div id="list">${list()}</div>`;
 }
-let installedVersion="0.13.0";
+let installedVersion="0.14.0";
 let updateInfo=null,updateStep='',updateMessage='',updatePercent=0;
 function updateCard(){
   const u=updateInfo,checking=updateStep==='checking',downloading=updateStep==='downloading';
@@ -1139,7 +1161,7 @@ async function submit(branch=false){
     if((!selected||branch)&&!reply.id)throw Error('未确认新任务，请在任务列表检查');
     images.forEach((src,i)=>retainPhoto(photoKey(nonce+':'+i),src));
     accepted.delete(selected);
-    modelDrafts.delete(selected);
+    modelDrafts.delete(selected);modeChoices.delete(selected);
     if(d&&!branch)consumed.add(hintKey(d));
     lastSubmit=null;drafts.delete(selected);attachments.delete(selected);
     if(!selected||branch){
@@ -1176,7 +1198,7 @@ window.backOrbit=()=>{
   if($('#addMenu')&&!$('#addMenu').hidden){hideMenu();return true}
   if(modal){closeSheet();return true;}
   if(returnToChat&&selected){returnToChat=false;page='chat';render();sync();return true}
-  if(selected&&page==='chat'&&chatSource){page=chatSource;chatSource='';render();sync();return true}
+  if(selected&&page==='chat'&&chatSource){page=chatSource;chatSource='';selected='';render();sync();return true}
   if(selected){selected='';render();window.scrollTo(0,resumeScroll);sync();return true}
   if(search&&page!=='connect'){search=false;query='';render();return true;}
   if(page!=='chat'){page=page==='home'?'chat':'home';render();window.scrollTo(0,0);return true;}
@@ -1221,6 +1243,12 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b||b.disabled||sending||connecting)return;
   const {act,id}=b.dataset;
   switch(act){
+    case 'olderHistory':return loadOlder();
+    case 'sendModes':
+      modal='sendModes';return sheet('发送方式', (current()?.detail?.actions||[]).map(a=>'<button class="plain" data-act="setSendMode" data-id="'+a+'">'+modeNames[a]+'</button>').join('')+'<p class="help">默认排队，不主动恢复桌面任务。接续和即时指引仅在明确选择后使用；发送失败不会自动重发。</p>');
+    case 'setSendMode':
+      if(!(current()?.detail?.actions||[]).includes(id))return;
+      modeChoices.set(selected,id);closeSheet();renderPrefs();growInput();return;
     case 'boardToggle':boardMode=!boardMode;boardFilter='全部';render();return;
     case 'boardFilter':boardFilter=id;render();return;
     case 'boardEdit':{
@@ -1290,7 +1318,7 @@ document.addEventListener('click',e=>{
       return remote(pc,'cacheClear',{session:pc.session}).then(r=>{
         if(r.ok===false)return toast('缓存已变化，请重试');
         for(const t of pc.rows)delete t.detail;
-        pc.info.version='';pc.frames.clear();recentPhotos.clear();
+        pc.info.version='';pc.frames.clear();recentPhotos.clear();olderHistory.clear();fileThumbs.clear();
         toast('对话缓存已清除，保留任务索引和配对');
       }).catch(e=>toast(e.message));
     }
@@ -1310,7 +1338,7 @@ document.addEventListener('click',e=>{
       render();return;
     }
     case 'search':search=!search;query='';render();window.scrollTo(0,0);$('#q')?.focus();return;
-    case 'open':case 'results':return showTask(id);
+    case 'open':case 'results':return talk(id);
     case 'phase':tab=id;pinnedTab=true;historyOpen=false;render();return;
     case 'prev':return showTask(jumpList[jumpList.indexOf(selected)-1],true);
     case 'next':return showTask(jumpList[jumpList.indexOf(selected)+1],true);

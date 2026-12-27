@@ -65,13 +65,33 @@ public final class FileActivity extends Activity {
         button(header,"返回",this::finish);
         TextView title=label(name);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        save=button(header,kind.equals("image")&&Build.VERSION.SDK_INT>=29?"存相册":"下载",this::saveAs);
+        save=button(header,"下载原件",()->new android.app.AlertDialog.Builder(this).setTitle("下载原文件").setMessage(String.format(Locale.ROOT,"将传输约 %.1f MB，是否继续？",args.optLong("size")/1048576.0)).setNegativeButton("取消",null).setPositiveButton("下载",(d,w)->saveAs()).show());
         stage=new FrameLayout(this);root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
         status=label("正在读取…");root.addView(status,-1,-2);
         footer=new LinearLayout(this);footer.setGravity(Gravity.CENTER);root.addView(footer,-1,-2);
         setContentView(root);
-        if(kind.equals("image"))job(()->{show(source.image(3072),"双指缩放 · 双击还原");return null;});
-        else if(kind.equals("video"))movie();
+        if(kind.equals("image")||kind.equals("video")){
+            if(args.optBoolean("original",false))openMedia();
+            else{
+                button(footer,"打开原件",()->new android.app.AlertDialog.Builder(this).setTitle("加载原文件？").setMessage(String.format(Locale.ROOT,"原文件 %.1f MB，视频码率较高时加载可能较慢。",args.optLong("size")/1048576.0)).setNegativeButton("取消",null).setPositiveButton("加载原件",(d,w)->{try{JSONObject copy=new JSONObject(args.toString()).put("original",true);startActivity(new Intent(this,FileActivity.class).putExtra("source",copy.toString()));finish();}catch(Exception e){note("无法打开");}}).show());
+                job(()->{
+                    note("电脑正在准备省流预览…首次生成需要时间，可返回稍后再试");
+                    for(int attempt=0;attempt<300&&!stopped;attempt++){
+                        JSONObject request=new JSONObject(args.toString()).put("prepare","preview");
+                        JSONObject ready=Computers.get(this).request("file",request);
+                        if(ready.optBoolean("pending")){Thread.sleep(2000);continue;}
+                        if(ready.has("error")||ready.optBoolean("unavailable")){note("电脑端省流预览不可用；请启用 FFmpeg，或明确选择打开原件");return null;}
+                        ready.put("computer",args.getString("computer")).put("id",args.getString("id"));
+                        source.close();source=new RemoteFile(this,ready);
+                        if(stopped){source.close();return null;}
+                        if(kind.equals("image"))show(source.image(1600),"省流预览 · 双指缩放 · 下载保存原件");
+                        else runOnUiThread(()->{if(!stopped)movie();});
+                        return null;
+                    }
+                    if(!stopped)note("预览仍在生成，请稍后重新打开；没有自动下载原视频");return null;
+                });
+            }
+        }
         else if(kind.equals("pdf")){
             button(footer,"上一页",()->page(page-1));button(footer,"下一页",()->page(page+1));
             if(source.getSize()>200L*1024*1024){note("PDF 超过 200 MB，请下载查看");return;}
@@ -88,6 +108,10 @@ public final class FileActivity extends Activity {
             TextView file=label(name+"\n\n"+String.format(Locale.ROOT,"%.2f MB",source.getSize()/1048576.0));
             stage.addView(file,-1,-1);note("点击右上角下载，选择保存位置");
         }
+    }
+    void openMedia(){
+        if(kind.equals("image"))job(()->{show(source.image(3072),"原图 · 双指缩放");return null;});
+        else movie();
     }
     PdfRenderer pdf()throws IOException{
         return new PdfRenderer(ParcelFileDescriptor.open(temp,ParcelFileDescriptor.MODE_READ_ONLY));
@@ -163,7 +187,7 @@ public final class FileActivity extends Activity {
                 player.setOnVideoSizeChangedListener((m,x,y)->fit());
                 player.setOnPreparedListener(m->{
                     if(stopped)return;
-                    prepared=true;fit();note("点击画面显示进度条");
+                    prepared=true;fit();note(args.optBoolean("original",false)?"原视频 · 点击显示进度条":"省流预览 · 点击显示进度条 · 下载保存原件");
                     controls.setMediaPlayer(new MediaController.MediaPlayerControl(){
                         public void start(){if(prepared)m.start();}
                         public void pause(){if(prepared)m.pause();}

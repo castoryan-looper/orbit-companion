@@ -75,7 +75,7 @@ export function phoneServer(tasks,dir,pfx,tail=null){
   const handler=async(req,res)=>{
     const answer=(status,body)=>{
       const bodyBytes=Buffer.from(JSON.stringify(body));
-      const gzip=req.url==='/sync'&&bodyBytes.length>=900&&/\bgzip\b/i.test(req.headers['accept-encoding']||'');
+      const gzip=['/sync','/history'].includes(req.url)&&bodyBytes.length>=900&&/\bgzip\b/i.test(req.headers['accept-encoding']||'');
       res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...(gzip?{'Content-Encoding':'gzip'}:{})});
       res.end(gzip?gzipSync(bodyBytes,{level:4}):bodyBytes);
     };
@@ -83,7 +83,7 @@ export function phoneServer(tasks,dir,pfx,tail=null){
     try{
       const viaTail=!!tail && req.socket.localAddress===tail.host;
       if(viaTail && req.socket.remoteAddress!==tail.peer)throw new Fault('设备未获授权',403);
-      if(req.headers.origin || req.method!=='POST' || !['/pair','/sync','/send','/dictate','/photo','/file'].includes(req.url)) throw new Fault('请求无效',403);
+      if(req.headers.origin || req.method!=='POST' || !['/pair','/sync','/send','/dictate','/photo','/file','/history'].includes(req.url)) throw new Fault('请求无效',403);
       const auth=req.headers.authorization||'';
       if(req.url==='/pair'){
         if(device||Date.now()>deadline||!auth.startsWith('Bearer ')||!equal(auth.slice(7),token)) throw new Fault('配对码已失效，请在电脑刷新',401);
@@ -102,7 +102,7 @@ export function phoneServer(tasks,dir,pfx,tail=null){
       let data;
       try{data=JSON.parse(raw)}catch{throw new Fault('数据无效')}
       if(!data || typeof data!=='object'||!equal(hash(auth.slice(7)),device))throw new Fault('请求无效',403);
-      const result=await (req.url==='/sync'?tasks.snapshot(data,viaTail):req.url==='/dictate'?dictate(data.audio):req.url==='/file'?tasks.file(data):req.url==='/photo'?tasks.photo(data):tasks.send(data));
+      const result=await (req.url==='/sync'?tasks.snapshot(data,viaTail):req.url==='/dictate'?dictate(data.audio):req.url==='/file'?tasks.file(data):req.url==='/photo'?tasks.photo(data):req.url==='/history'?tasks.historyPage(data):tasks.send(data));
       if(req.url==='/sync' && tail)result.tailHost=tail.host;
       if(!equal(hash(auth.slice(7)),device))throw new Fault('已解除配对',401);
       answer(200,result);
@@ -241,6 +241,7 @@ async function main(){
       return incremental?delta.encode({...data,tasks:boardTasks(dir,data.tasks)},args):data;
     },
     async file(args){await ready();return tasks.file(args)},
+    async historyPage(args){await ready();return tasks.historyPage(args)},
     async photo(args){await ready();return tasks.photo(args)},
     async send(args){await ready();return tasks.send(args)}
   },dir,pfx,tail);

@@ -256,3 +256,6 @@ input{background:white}textarea:focus,input:focus{border-color:#2b56c5}
 .orbitCover i:not(:empty){position:absolute;display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:#151e33ba;color:white;font:18px sans-serif}
 .orbitCaption{flex:1;min-width:0;padding:12px 14px}.orbitCaption strong,.orbitCaption small{display:block;font-size:14px;line-height:1.55;overflow-wrap:anywhere}
 .orbitCaption small{font-size:13px;color:var(--accent);margin-top:2px}.orbitFile>svg{margin-right:13px}
+
+/* Continuous public conversation: do not split progress and answers into tabs. */
+.publicProgress{border-left:2px solid var(--accent,#99bfff);opacity:.9;font-size:14px}.publicProgress>small{display:block;margin-bottom:5px;color:#6c819c}.chatOperation{margin:8px 0;font-size:12px;opacity:.8}.chatOperation p{padding:8px}.loadHistory{display:block;margin:8px auto 22px;padding:10px 16px;border-radius:16px}.sendMethod{font-size:12px;padding:6px}.liveStatus{padding:10px}

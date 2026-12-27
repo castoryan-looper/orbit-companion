@@ -41,22 +41,17 @@ const url=pathToFileURL(resolve(process.argv[2]||'app/src/main/assets/index.html
    await act('filter');await page.locator('.attention').click();
    assert.equal(await page.locator('.card').count(),1);
    await act('open');await shot('detail');
-   await page.locator('[data-id="execution"]').click();assert.equal(await page.locator('.event.agent').count(),0);
-   await page.locator('[data-id="ideas"]').click();
-   await act('compose');await shot('compose');await act('quick');await act('send');
-   assert.match(await page.locator('.pending').innerText(),/先给我看预览/);
+   assert.equal(await page.locator('.tabs').count(),0);assert.equal(await page.locator('#message').count(),1);
+   await page.fill('#message','先给我看预览');await act('send');
+   assert.match(await page.locator('#chatStream').innerText(),/已排队/);
    await act('back');await act('filter');await page.locator('.card[data-id="a"]').click();
-   await page.locator('[data-id="execution"]').click();await shot('execution');
-   assert.ok(await page.locator('.event.file').count());
-   await page.locator('[data-id="results"]').click();await act('view');await shot('preview');await act('review');
-   assert.match(await page.locator('.artifact').first().innerText(),/已核对/);
-   await act('next'); assert.equal(await page.locator('.tabs .active').getAttribute('data-id'),'results');
+   assert.equal(await page.locator('.tabs').count(),0);await shot('conversation');
    await act('back');await act('library');await shot('library');
    await act('connect');await act('slow');await shot('pair');
    await act('manual');await act('close');await act('home');
    await act('chat');await page.fill('#message','帮我看看这个页面');await act('send');
    assert.match(await page.locator('.bubble.user').first().innerText(),/帮我看看这个页面/);
-   await act('progress');await act('back');await act('new');assert.equal(await page.inputValue('#message'),'');
+   await act('new');assert.equal(await page.inputValue('#message'),'');
    assert.deepEqual(errors,[]);
    await page.close();console.log('UI',width,'passed');
   }

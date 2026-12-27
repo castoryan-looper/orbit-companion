@@ -37,7 +37,7 @@ function messages(turns){
     for(const item of [...(turn.items||[])].reverse()){
       if(left<=0)break;
       const user=item.type==='userMessage';
-      if(!user&&(item.type!=='agentMessage'||item.moderation?.moderated||item.phase==='commentary'))continue;
+      if(!user&&(item.type!=='agentMessage'||item.moderation?.moderated||['commentary','analysis','summary'].includes(item.phase)))continue;
       const refs=user?refsOf(item):[];
       const text=cut(user?inputText(item.content.filter(x=>!x.imageRef)):item.text,Math.min(left,32000));
       if(text||refs.length){
@@ -45,6 +45,24 @@ function messages(turns){
         left-=text.length;
       }
     }
+  }
+  return rows.reverse();
+}
+// Only public conversation items; never forward reasoning, raw tools or commands.
+export function transcript(entries){
+  const rows=[];
+  for(const entry of entries){
+    const it=entry.item||{};
+    if(it.type==='reasoning'||it.moderation?.moderated||['analysis','summary'].includes(it.phase))continue;
+    let role='assistant',kind='answer',text='',photos=[];
+    if(it.type==='userMessage'){role='user';kind='user';text=inputText((it.content||[]).filter(x=>!x.imageRef));photos=refsOf(it).map(q=>({key:refKey(q),source:q.sourceKey}));}
+    else if(it.type==='agentMessage'){kind=it.phase==='commentary'?'progress':'answer';text=it.text;}
+    else if(it.type==='plan'){kind='progress';text=it.text;}
+    else if(it.type==='commandExecution'){kind='operation';text=operation(it)+' · '+(it.status==='completed'?'完成':it.status==='inProgress'?'进行中':'未完成');}
+    else if(it.type==='fileChange'){kind='operation';text='文件变更 · '+(it.status==='completed'?'完成':'处理中');}
+    else continue;
+    if(!text&&!photos.length)continue;
+    rows.push({key:digest(JSON.stringify([entry.turnId,it.id||[it.type,text]])),turn:entry.turnId||'',role,kind,text:cut(text,12000),photos,time:Math.floor((entry.startedAtMs||it.startedAtMs||0)/1000)});
   }
   return rows.reverse();
 }
@@ -99,7 +117,7 @@ export function visible(entries,cwd,turn) {
     switch(it.type){
       case 'userMessage': add('user',inputText(it.content));break;
       case 'agentMessage':
-        if(it.moderation?.moderated) break;
+        if(it.moderation?.moderated||['analysis','summary'].includes(it.phase)) break;
         if(it.phase==='final_answer'||(!it.phase&&!older&&turn?.status==='completed'&&!timeline.some(i=>i.type==='answer'))) {
           result('answer','Codex 回复',it.text);
           add('answer',cut(it.text,750));
@@ -126,6 +144,8 @@ export function visible(entries,cwd,turn) {
 export class Tasks {
   cache=new Map();
   recent=new Map();
+  historyCursors=new Map();
+  rememberCursor(id,cursor){if(!cursor)return;let q=this.historyCursors.get(id)||new Set();q.add(cursor);if(q.size>128)q.delete(q.values().next().value);this.historyCursors.set(id,q);if(this.historyCursors.size>24)this.historyCursors.delete(this.historyCursors.keys().next().value);}
   files=new Files();
   async file(args){
     try{
@@ -134,7 +154,7 @@ export class Tasks {
     }catch{}
     throw new Fault('文件已变化或不在同步范围内，请刷新任务',404);
   }
-  invalidate(){this.files.clear();this.cache.clear();this.recent.clear()}
+  invalidate(){this.files.clear();this.cache.clear();this.recent.clear();this.historyCursors.clear()}
   sent=new Map();
   busy=new Set();
   constructor(rpc,{allLocal=false,activity=()=>null,chatRoot=join(os.homedir(),'Documents','ChatGPT','随行对话')}={}){
@@ -228,12 +248,25 @@ export class Tasks {
     const prior=this.recent.get(t.id);
     if(!force&&t.status.type!=='active'&&prior?.updated===t.updatedAt&&prior.until>Date.now())return prior;
     const turns=(await this.history(t.id)).data;
-    const row={updated:t.updatedAt,turn:turns[0]?.id||'',rows:messages(turns),until:Date.now()+30000};
+    let rows=messages(turns),nextCursor=null,transcriptSupported=false;
+    try{
+      const h=await this.rpc.call('thread/items/list',{threadId:t.id,limit:100,sortDirection:'desc',deferImages:true,deferOutput:{commandExecution:true,mcpToolCall:true}},6000);
+      if(h.data?.length){rows=transcript(h.data);nextCursor=h.nextCursor||null;this.rememberCursor(t.id,nextCursor);transcriptSupported=true;}
+    }catch{}
+    const row={updated:t.updatedAt,turn:turns[0]?.id||'',rows,nextCursor,transcriptSupported,until:Date.now()+30000};
     if(turns[0]?.status==='completed'&&t.status.type!=='active'){
       this.recent.set(t.id,row);
       if(this.recent.size>24)this.recent.delete(this.recent.keys().next().value);
     }else this.recent.delete(t.id);
     return row;
+  }
+  async historyPage({id,cursor}){
+    if(typeof cursor!=='string'||!cursor||cursor.length>4096||!this.historyCursors.get(id)?.has(cursor))throw new Fault('历史游标无效');
+    const t=(await this.list()).find(t=>t.id===id);if(!t)throw new Fault('对话已不在同步范围内',404);
+    const h=await this.rpc.call('thread/items/list',{threadId:id,cursor,limit:100,sortDirection:'desc',deferImages:true,deferOutput:{commandExecution:true,mcpToolCall:true}},6000);
+    this.rememberCursor(id,h.nextCursor);
+    const d={results:[],messages:transcript(h.data||[])};await this.files.decorate(t,d);
+    return {...d,nextCursor:h.nextCursor||null};
   }
   async photo({id,key}){
     if(!(await this.list()).some(t=>t.id===id))throw new Fault('该对话已不在同步范围内',404);
@@ -334,11 +367,11 @@ export class Tasks {
       detail=fresh;
       if(detail&&latest){
         // A new turn may begin between two independent reads.
-        if(latest.turn===detail.revision)detail.messages=latest.rows;
+        if(latest.turn===detail.revision){detail.messages=latest.rows;detail.historyCursor=latest.nextCursor;detail.transcriptSupported=latest.transcriptSupported;}
         else{
           this.recent.delete(id);
           const retry=await this.chatMessages(target,true).catch(()=>null);
-          if(retry?.turn===detail.revision)detail.messages=retry.rows;
+          if(retry?.turn===detail.revision){detail.messages=retry.rows;detail.historyCursor=retry.nextCursor;detail.transcriptSupported=retry.transcriptSupported;}
         }
       }
       if(detail&&chat===true&&!detail.messages)detail.historyUnavailable=true;

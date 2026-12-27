@@ -188,6 +188,7 @@ final class Transport {
                 linked.put("tailHost",address);save(linked);
                 retryTailAt=0;lastGood=address;
                 return new JSONObject().put("verified",true);
+            case "history":
             case "file":
             case "photo":
             case "dictate":

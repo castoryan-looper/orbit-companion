@@ -1,5 +1,7 @@
 import path from 'node:path';
 import {open,realpath,stat,lstat} from 'node:fs/promises';
+import {Media} from './media.mjs';
+import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 
 const formats={
@@ -22,7 +24,8 @@ async function inspect(root,file){
 }
 export class Files{
   entries=new Map();
-  clear(){this.entries.clear()}
+  media=new Media();
+  clear(){this.entries.clear();this.media.clear()}
   async decorate(thread,d){
     const rows=[...d.results.filter(x=>x.type==='answer'),...(d.messages||[]).filter(x=>x.role==='assistant')];
     if(!thread.cwd||!path.isAbsolute(thread.cwd)||!rows.some(x=>x.text?.includes('](')))return;
@@ -57,20 +60,30 @@ export class Files{
       if(items.length)row.files=items;
     }
   }
-  async chunk({id,key,offset},allowed){
+  async chunk({id,key,offset,prepare,variant},allowed){
     const r=this.entries.get(key);
-    if(!r||r.id!==id||r.until<Date.now()||!Number.isSafeInteger(offset)||offset<0||offset>=r.meta.size)return;
-    if(!await allowed(r))return;
-    const s=await inspect(r.root,r.file);
-    if(!s||fingerprint(s)!==r.tag)return;
-    const h=await open(r.file,'r');
+    if(!r||r.id!==id||r.until<Date.now()||!await allowed(r))return;
+    const s=await inspect(r.root,r.file);if(!s||fingerprint(s)!==r.tag)return;
+    r.until=Date.now()+3600000;
+    let file=r.file,size=s.size,tag=r.tag;
+    if(prepare||variant){
+      const kind=prepare||variant;if(!['thumb','preview'].includes(kind))return;
+      const preview=await this.media.prepare(r,kind);
+      if(preview.pending||preview.unavailable)return preview;
+      if(!this.entries.has(key)||!await allowed(r)||fingerprint(await inspect(r.root,r.file))!==r.tag)return;
+      if(prepare==='thumb')return {src:'data:image/jpeg;base64,'+(await readFile(preview.file)).toString('base64'),bytes:preview.size};
+      if(prepare)return {...r.meta,size:preview.size,variant:'preview',name:r.meta.kind==='video'?'preview.mp4':'preview.jpg',quality:r.meta.kind==='video'?'省流预览 · 最长边640像素':'预览图 · 最长边1600像素'};
+      file=preview.file;size=preview.size;tag=fingerprint(await stat(file));
+    }
+    if(!Number.isSafeInteger(offset)||offset<0||offset>=size)return;
+    const h=await open(file,'r');
     try{
-      if(fingerprint(await h.stat())!==r.tag)return;
-      const buf=Buffer.alloc(Math.min(524288,s.size-offset));
+      if(fingerprint(await h.stat())!==tag)return;
+      const buf=Buffer.alloc(Math.min(524288,size-offset));
       const {bytesRead}=await h.read(buf,0,buf.length,offset);
-      if(bytesRead!==buf.length||fingerprint(await h.stat())!==r.tag||!this.entries.has(key))return;
-      r.until=Date.now()+3600000;
-      return {offset,size:s.size,data:buf.toString('base64')};
+      if(bytesRead!==buf.length||fingerprint(await h.stat())!==tag||!this.entries.has(key)||!await allowed(r))return;
+      const original=await inspect(r.root,r.file);if(!original||fingerprint(original)!==r.tag)return;
+      return {offset,size,data:buf.toString('base64')};
     }finally{await h.close()}
   }
 }

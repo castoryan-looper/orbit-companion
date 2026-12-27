@@ -23,9 +23,7 @@ const url=require('node:url').pathToFileURL(require('node:path').resolve('app/sr
   for(const card of await p.locator('.orbitFile').all())await card.click();
   assert.deepEqual(await p.evaluate(()=>opened.map(r=>[r.computer,r.id,r.kind])),['video','image','pdf','file'].map(k=>['primary','t',k]));
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-  await click('progress');await p.locator('[data-id="results"]').first().click();
-  assert.equal(await p.locator('.orbitFile').count(),4);await click('view');
-  assert.equal(await p.locator('.reader .orbitFile').count(),4);
+  assert.equal(await p.locator('.tabs').count(),0);
   console.log('File thumbnails, origin binding, preview cards and layout passed');
  }finally{await browser.close()}
 })()

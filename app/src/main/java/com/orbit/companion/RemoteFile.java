@@ -10,14 +10,15 @@ import java.io.*;
 
 final class RemoteFile extends MediaDataSource {
     private final Computers computers;
-    private final String computer,id,key;
+    private final String computer,id,key,variant;
     private final long size;
     private volatile boolean stopped;
     private long start=-1;
     private byte[] bytes;
+    private final java.util.LinkedHashMap<Long,byte[]> chunks=new java.util.LinkedHashMap<Long,byte[]>(16,.75f,true);
     RemoteFile(Context c,JSONObject f)throws Exception{
         computers=Computers.get(c);
-        computer=f.getString("computer");id=f.getString("id");key=f.getString("key");size=f.getLong("size");
+        computer=f.getString("computer");id=f.getString("id");key=f.getString("key");size=f.getLong("size");variant=f.optString("variant","");
     }
     public long getSize(){return size;}
     public void close(){stopped=true;}
@@ -26,12 +27,14 @@ final class RemoteFile extends MediaDataSource {
         if(count==0)return 0;
         if(pos>=size)return -1;
         if(bytes==null||pos<start||pos>=start+bytes.length){
-            try{
-                JSONObject r=computers.request("file",new JSONObject().put("computer",computer).put("id",id).put("key",key).put("offset",pos));
-                if(stopped||r.getLong("offset")!=pos||r.getLong("size")!=size)throw new IOException();
+            long block=(pos/524288)*524288;
+            bytes=chunks.get(block);start=block;
+            if(bytes==null)try{
+                JSONObject r=computers.request("file",new JSONObject().put("computer",computer).put("id",id).put("key",key).put("offset",block).put("variant",variant.isEmpty()?JSONObject.NULL:variant));
+                if(stopped||r.getLong("offset")!=block||r.getLong("size")!=size)throw new IOException();
                 byte[] b=Base64.decode(r.getString("data"),Base64.DEFAULT);
-                if(b.length==0||b.length>size-pos)throw new IOException();
-                bytes=b;start=pos;
+                if(b.length==0||b.length>size-block)throw new IOException();
+                bytes=b;start=block;chunks.put(block,b);if(chunks.size()>16)chunks.remove(chunks.keySet().iterator().next());
             }catch(Exception ex){throw new IOException(ex);}
         }
         int i=(int)(pos-start),n=Math.min(bytes.length-i,count);
@@ -80,12 +83,8 @@ final class RemoteFile extends MediaDataSource {
         }finally{r.release();}
     }
     static JSONObject thumb(Context context,JSONObject args)throws Exception{
-        try(RemoteFile file=new RemoteFile(context,args)){
-            Bitmap b="video".equals(args.getString("kind"))?file.poster():file.image(800);
-            if(b==null)throw new IOException();
-            ByteArrayOutputStream out=new ByteArrayOutputStream();
-            try{b.compress(Bitmap.CompressFormat.JPEG,80,out);}finally{b.recycle();}
-            return new JSONObject().put("src","data:image/jpeg;base64,"+Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP));
-        }
+        JSONObject request=new JSONObject(args.toString()).put("prepare","thumb");
+        // Never fall back to reading the original image/video to draw a list cover.
+        return Computers.get(context).request("file",request);
     }
 }

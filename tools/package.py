@@ -23,7 +23,7 @@ for f in ('demo.js','sync.js','marked.js','markdown.js','ui.js'):
 html=html.replace("script-src 'self'","script-src "+' '.join(hashes))
 (dist/'Orbit-preview.html').write_bytes(html.encode())
 with ZipFile(dist/'Orbit-Windows.zip','w',ZIP_DEFLATED) as z:
-    for f in ['Start-Orbit.cmd','Stop-Orbit.cmd','README.md','PLAN.md','ARCHITECTURE.md','package.json','bridge/server.mjs','bridge/identity.ps1','bridge/rpc.mjs','bridge/suggestions.mjs','bridge/delta.mjs','bridge/tasks.mjs','bridge/files.mjs','bridge/desktop.mjs','bridge/dictate.ps1']:
+    for f in ['Enable-MediaPreview.cmd','tools/enable-media.py','Start-Orbit.cmd','Stop-Orbit.cmd','README.md','PLAN.md','ARCHITECTURE.md','package.json','bridge/server.mjs','bridge/identity.ps1','bridge/rpc.mjs','bridge/suggestions.mjs','bridge/delta.mjs','bridge/tasks.mjs','bridge/files.mjs','bridge/media.mjs','bridge/desktop.mjs','bridge/dictate.ps1']:
         z.write(root/f,'Orbit/'+f)
     qr=Path(shutil.which('node')).parent/'node_modules/npm/node_modules/qrcode-terminal'
     if (root/'node_modules/qrcode-terminal').exists():
@@ -32,7 +32,7 @@ with ZipFile(dist/'Orbit-Windows.zip','w',ZIP_DEFLATED) as z:
     for f in [qr/'LICENSE',qr/'package.json',*sorted((qr/'vendor/QRCode').glob('*.js'))]:
         z.write(f,'Orbit/node_modules/qrcode-terminal/'+f.relative_to(qr).as_posix())
 with ZipFile(dist/'Orbit-source.zip','w',ZIP_DEFLATED) as z:
-    for f in ['Start-Orbit.cmd','Stop-Orbit.cmd','README.md','PLAN.md','ARCHITECTURE.md','package.json','build.ps1','Publish-Orbit.ps1','RELEASE.md','.gitignore']:
+    for f in ['Enable-MediaPreview.cmd','Start-Orbit.cmd','Stop-Orbit.cmd','README.md','PLAN.md','ARCHITECTURE.md','package.json','build.ps1','Publish-Orbit.ps1','RELEASE.md','.gitignore']:
         z.write(root/f,'Orbit/'+f)
     for directory in ('app/src','bridge','tests','tools'):
         for f in sorted((root/directory).rglob('*')):

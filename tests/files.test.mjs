@@ -1,12 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,link,symlink} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,link,symlink,realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {Tasks} from '../bridge/tasks.mjs';
 import {randomBytes} from 'node:crypto';
 
 test('Reply files: scope, safe links, offsets, revocation and changes',async()=>{
-  const root=await mkdtemp(path.resolve('build','files-'));
+  const root=await realpath(await mkdtemp(path.resolve('build','files-')));
   const cwd=path.join(root,'task'),id='test';
   const out=path.join(cwd,'outputs');await mkdir(out,{recursive:true});
   const bytes=randomBytes(1500000);
