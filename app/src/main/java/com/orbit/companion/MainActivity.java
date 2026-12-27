@@ -48,7 +48,14 @@ public final class MainActivity extends Activity {
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         s.setDomStorageEnabled(true);
         view.setWebViewClient(new WebViewClient(){
-            @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest req){return true;}
+            @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest req){
+                Uri url=req.getUrl();
+                if(req.isForMainFrame() && req.hasGesture() && ("https".equals(url.getScheme()) || "http".equals(url.getScheme()))){
+                    try{startActivity(new Intent(Intent.ACTION_VIEW,url).addCategory(Intent.CATEGORY_BROWSABLE));}
+                    catch(ActivityNotFoundException ignored){}
+                }
+                return true;
+            }
         });
         view.addJavascriptInterface(new Phone(),"Orbit");
         setContentView(view);

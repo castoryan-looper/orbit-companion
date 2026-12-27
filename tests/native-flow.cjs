@@ -39,7 +39,7 @@ const assert=require('node:assert/strict');
   assert.equal(await page.locator('.card').count(),1);
   assert.equal(await page.locator('img').count(),0);
   await click('open');await click('compose');
-  assert.equal(await page.locator('.modes button').count(),1);
+  assert.equal(await page.locator('.modes button').count(),0);
   await page.fill('#message','继续做小屏适配');await click('send');
   await page.locator('.pending').waitFor();
   assert.match(await page.locator('.pending').innerText(),/继续做小屏适配/);

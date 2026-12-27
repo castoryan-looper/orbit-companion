@@ -44,7 +44,7 @@ const url=pathToFileURL(resolve(process.argv[2]||'app/src/main/assets/index.html
    await page.locator('[data-id="execution"]').click();assert.equal(await page.locator('.event.agent').count(),0);
    await page.locator('[data-id="ideas"]').click();
    await act('compose');await shot('compose');await act('quick');await act('send');
-   assert.match(await page.locator('.event').first().innerText(),/先给我看预览/);
+   assert.match(await page.locator('.pending').innerText(),/先给我看预览/);
    await act('back');await act('filter');await page.locator('.card[data-id="a"]').click();
    await page.locator('[data-id="execution"]').click();await shot('execution');
    assert.ok(await page.locator('.event.file').count());

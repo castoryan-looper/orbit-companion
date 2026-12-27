@@ -41,7 +41,7 @@ const assert=require('node:assert/strict');
    await page.evaluate(()=>window.backOrbit());
    assert.equal(await page.inputValue('#message'),'核对数字');
    await page.evaluate(()=>{window.done=true;window.pauseOrbit(false)});
-   await page.locator('[data-act=mode][data-id=continue].active').waitFor();
+   await page.locator('#preferences').getByText('接续执行', {exact:true}).waitFor();
    await click('send');await page.getByText('已保留草稿').waitFor();
    const original=await page.evaluate(()=>records[0]);
    assert.equal(original.mode,'continue');assert.equal(original.model,'m8');assert.equal(original.effort,'xhigh');

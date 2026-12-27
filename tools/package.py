@@ -15,7 +15,7 @@ css=css.replace('art.svg','data:image/svg+xml;base64,'+svg)
 css+='@media (min-width:641px){#app,nav,.composebar{max-width:430px}body{background:#f0f1f4}#app{background:white;box-shadow:0 0 60px #1721380c}#nav{max-width:430px;margin:auto}.sheet{max-width:430px}}'
 html=html.replace('<link rel="stylesheet" href="ui.css">','<style>'+css+'</style>')
 hashes=[]
-for f in ('demo.js','sync.js','ui.js'):
+for f in ('demo.js','sync.js','marked.js','markdown.js','ui.js'):
     js=(assets/f).read_text('utf-8')
     js=js.replace('src="orbit.svg"','src="data:image/svg+xml;base64,'+mark+'"')
     hashes.append("'sha256-"+base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()+"'")
