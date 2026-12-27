@@ -106,7 +106,21 @@ public final class MainActivity extends Activity {
     }
     public final class Phone {
         @JavascriptInterface public void call(String id,String action,String data) {
-            if("connectTail".equals(action)){runOnUiThread(()->connectTailscale(id));}
+            if("fileThumb".equals(action)){
+                worker.execute(()->{
+                    try{reply(id,RemoteFile.thumb(MainActivity.this,new JSONObject(data)));}
+                    catch(Exception e){fail(id,"暂时无法读取封面");}
+                });
+            }else if("viewFile".equals(action)){
+                runOnUiThread(()->{
+                    try{
+                        JSONObject args=new JSONObject(data);
+                        if(!args.getString("key").matches("[0-9a-f-]{36}")||args.getLong("size")<=0)throw new Exception();
+                        startActivity(new Intent(MainActivity.this,FileActivity.class).putExtra("source",data));
+                        reply(id,new JSONObject());
+                    }catch(Exception e){fail(id,"请刷新后重新打开文件");}
+                });
+            }else if("connectTail".equals(action)){runOnUiThread(()->connectTailscale(id));}
             else if("otaCancel".equals(action)){
                 updates.cancelled.set(true);reply(id,new JSONObject());
             }else if("otaCheck".equals(action)||"otaDownload".equals(action)||"otaInstall".equals(action)){

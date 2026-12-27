@@ -139,7 +139,7 @@ function dropComputer(pc){
   for(const key of Object.keys(localStorage)){
     if(pc.key&&(key.startsWith('board_'+pc.key+':')||key.startsWith('watch_'+pc.key+':')||key.startsWith('seen_'+pc.key+':')))localStorage.removeItem(key);
   }
-  pc.frames.clear();pc.reads.clear();pc.rows=[];pc.session='';
+  fileThumbs.clear();pc.frames.clear();pc.reads.clear();pc.rows=[];pc.session='';
   consumed.clear();recentPhotos.clear();lastSubmit=null;preview=null;
   if(scope===pc.key)scope='';
   if(target===pc.key){
@@ -200,12 +200,60 @@ function zoom(url){
   const layer=document.createElement('button');layer.id='zoom';layer.dataset.act='unzoom';layer.setAttribute('aria-label','关闭大图');
   layer.innerHTML=`<img alt="图片预览" src="${esc(url)}">${icon('close',25)}`;document.body.appendChild(layer);
 }
+const fileThumbs=new Map(),filePending=new Set();
+function fileOf(key){
+  const d=current()?.detail;
+  if(!d||d.cached)return;
+  for(const row of [...d.results||[],...d.messages||[]]){
+    const f=row.files?.find(x=>x.key===key);if(f)return f;
+  }
+}
+function fileCards(row){
+  return (row.files||[]).map(f=>{
+    const visual=f.kind==='image'||f.kind==='video',src=fileThumbs.get(f.key);
+    const action={image:'查看原图',video:'播放视频',pdf:'阅读 PDF',file:'下载文件'}[f.kind];
+    const size=f.size<1048576?Math.max(1,Math.round(f.size/1024))+' KB':(f.size/1048576).toFixed(1)+' MB';
+    const badge=visual?'<span class="orbitCover">'+(src&&src!=='failed'?'<img alt="" src="'+esc(src)+'">':'')+'<i>'+(f.kind==='video'?'▶':src?'':icon('photo',24))+'</i></span>':'';
+    return '<button class="orbitFile" data-act="viewFile" data-id="'+esc(f.key)+'"'+(visual&&!src?' data-cover="1"':'')+'>'+badge+
+      '<span class="orbitCaption"><strong>'+esc(f.name)+'</strong><small>'+size+' · '+action+'</small></span>'+icon('next',17)+'</button>';
+  }).join('');
+}
+let fetchingCover=false;
+async function loadCover(){
+  if(fetchingCover||!native||paused||!owner()?.online)return;
+  for(const el of document.querySelectorAll('.orbitFile[data-cover]')){
+    const box=el.getBoundingClientRect(),key=el.dataset.id;
+    if(!box.height||box.bottom<0||box.top>innerHeight||fileThumbs.get(key)==='failed'||filePending.has(key))continue;
+    const f=fileOf(key),pc=owner(),thread=selected;
+    if(!f)continue;
+    fetchingCover=true;filePending.add(key);
+    try{
+      const src=fileThumbs.get(key)||(await remote(pc,'fileThumb',{...f,id:current().rawId})).src;
+      if(thread!==selected||!fileOf(key)||!src?.startsWith('data:image/jpeg;base64,'))continue;
+      fileThumbs.set(key,src);if(fileThumbs.size>24)fileThumbs.delete(fileThumbs.keys().next().value);
+      for(const node of document.querySelectorAll('.orbitFile[data-cover]')){
+        if(node.dataset.id!==key)continue;
+        const cover=node.querySelector('.orbitCover'),img=document.createElement('img');
+        img.alt='';img.src=src;cover.prepend(img);if(f.kind==='image')cover.querySelector('i').textContent='';
+        delete node.dataset.cover;
+      }
+    }catch{if(thread===selected&&fileOf(key))fileThumbs.set(key,'failed');if(fileThumbs.size>24)fileThumbs.delete(fileThumbs.keys().next().value)}
+    finally{filePending.delete(key);fetchingCover=false;setTimeout(loadCover,120)}
+    return;
+  }
+}
+let coverTimer;
+function planCovers(){clearTimeout(coverTimer);coverTimer=setTimeout(loadCover,180)}
+document.addEventListener('scroll',planCovers,true);
+new MutationObserver(planCovers).observe(document.body,{childList:true,subtree:true});
+
+
 function bubble(m){
   const photos=(m.photos||[]).map((p,i)=>{
     const src=recentPhotos.get(photoKey(p.source||p.key));
     return `<button data-act="sentPhoto" data-id="${esc(p.key)}" data-source="${esc(p.source||p.key)}">${src?`<img alt="图片 ${i+1}" src="${esc(src)}">`:icon('photo',18)+' 图片 '+(i+1)}</button>`;
   }).join('');
-  return `<div class="bubble ${m.role==='user'?'user':'reply'}">${photos?'<div class="sentPics">'+photos+'</div>':''}${m.role==='user'?esc(m.text):orbitMarkdown(m.text)}</div>`;
+  return `<div class="bubble ${m.role==='user'?'user':'reply'}">${photos?'<div class="sentPics">'+photos+'</div>':''}${m.role==='user'?esc(m.text):orbitMarkdown(m.text)+fileCards(m)}</div>`;
 }
 const projects=()=>data.projects||(demo?[...new Set(data.tasks.map(t=>t.project))].map(name=>({name,id:name})):[]);
 const chosen=()=>projects().find(p=>p.id===projectId);
@@ -640,7 +688,7 @@ function home(){
     <div id="counts">${tabs()}</div>
     <div id="list">${list()}</div>`;
 }
-let installedVersion="0.12.0";
+let installedVersion="0.13.0";
 let updateInfo=null,updateStep='',updateMessage='',updatePercent=0;
 function updateCard(){
   const u=updateInfo,checking=updateStep==='checking',downloading=updateStep==='downloading';
@@ -782,7 +830,7 @@ function events(d,t){
     .sort((a,b)=>Number(a.r.type==='diff')-Number(b.r.type==='diff'))
     .map(({r,i})=>`<button class="panel artifact" data-act="view" data-id="${i}">
       <div class="line"><div class="row">${icon(r.type==='diff'?'code':'file',18)}<strong>${esc(r.title)}</strong></div>${icon('next',17)}</div>
-      <div class="summary">${r.type==='answer'?orbitMarkdown(r.text):esc(r.text)}</div><span class="sub">${esc(r.tag||'最终回复')} · ${age(r.time)} ${seen(r)?' · 已核对':''}</span></button>`).join('');
+      <div class="summary">${r.type==='answer'?orbitMarkdown(r.text):esc(r.text)}</div><span class="sub">${esc(r.tag||'最终回复')} · ${age(r.time)} ${seen(r)?' · 已核对':''}</span></button>${fileCards(r)}`).join('');
   const rows=older=>{
     const data=[];
     for(const item of entries.filter(i=>!!i.older===older)){
@@ -870,7 +918,7 @@ function view(r){
   modal='preview';preview=r;
   const text=r.type==='diff'?r.text.split('\\n').map(line=>`<span class="${line.startsWith('+')?'add':line.startsWith('-')?'del':line.startsWith('@@')?'hunk':''}">${esc(line)||' '}</span>`).join(''):r.type==='answer'?orbitMarkdown(r.text):esc(r.text);
   sheet(r.title,`<div class="sub">${esc(r.tag||'Codex 最终回复')} · ${age(r.time)} · 仅供预览</div>
-    <div class="reader ${r.type}">${text}</div><button class="primary" data-act="review">${icon('check',18)} ${seen(r)?'撤销已核对标记':'标为已核对'}</button>`,true);
+    <div class="reader ${r.type}">${text}${fileCards(r)}</div><button class="primary" data-act="review">${icon('check',18)} ${seen(r)?'撤销已核对标记':'标为已核对'}</button>`,true);
 }
 function compose(){
   modal='compose';sheetRevision=current().detail.revision;
@@ -982,7 +1030,7 @@ async function poll(pc,force){
           if(next.detail)t.detail=next.detail;
           else if(next.detailError)t.detail=pc.frames.cached(raw);
         }
-        else if(last?.updated===t.updated&&last.status===t.status&&last.detail)t.detail=last.detail;
+        else if(last&&last.updated===t.updated&&last.status===t.status&&last.detail)t.detail=last.detail;
       }
       if(id&&current()?.waitingUntil>Date.now()&&!rows.some(t=>t.id===id)){rows.unshift(current());next.version='';}
       pc.rows=rows;
@@ -1211,6 +1259,11 @@ document.addEventListener('click',e=>{
     case 'voiceCancel':case 'voiceStop':return call(act).catch(err=>toast(err.message));
     case 'remove':pictures().splice(Number(id),1);drawPics();return;
     case 'zoom':return zoom(pictures()[Number(id)]);
+    case 'viewFile':{
+      const file=fileOf(id);
+      if(!file||!owner()?.online)return toast('请连接来源电脑并刷新任务');
+      return remote(owner(),'viewFile',{...file,id:current().rawId}).catch(e=>toast(e.message));
+    }
     case 'sentPhoto':{
       const key=photoKey(b.dataset.source),thread=selected;
       if(recentPhotos.has(key))return zoom(recentPhotos.get(key));
@@ -1241,7 +1294,7 @@ document.addEventListener('click',e=>{
         toast('对话缓存已清除，保留任务索引和配对');
       }).catch(e=>toast(e.message));
     }
-    case 'refresh':return sync(true);
+    case 'refresh':for(const [k,v] of fileThumbs)if(v==='failed')fileThumbs.delete(k);planCovers();return sync(true);
     case 'filter':filter=Number(id);folded.clear();render();window.scrollTo(0,0);return sync();
     case 'fold':{
       const top=b.getBoundingClientRect().top;

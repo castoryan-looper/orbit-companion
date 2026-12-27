@@ -83,7 +83,7 @@ export function phoneServer(tasks,dir,pfx,tail=null){
     try{
       const viaTail=!!tail && req.socket.localAddress===tail.host;
       if(viaTail && req.socket.remoteAddress!==tail.peer)throw new Fault('设备未获授权',403);
-      if(req.headers.origin || req.method!=='POST' || !['/pair','/sync','/send','/dictate','/photo'].includes(req.url)) throw new Fault('请求无效',403);
+      if(req.headers.origin || req.method!=='POST' || !['/pair','/sync','/send','/dictate','/photo','/file'].includes(req.url)) throw new Fault('请求无效',403);
       const auth=req.headers.authorization||'';
       if(req.url==='/pair'){
         if(device||Date.now()>deadline||!auth.startsWith('Bearer ')||!equal(auth.slice(7),token)) throw new Fault('配对码已失效，请在电脑刷新',401);
@@ -102,7 +102,7 @@ export function phoneServer(tasks,dir,pfx,tail=null){
       let data;
       try{data=JSON.parse(raw)}catch{throw new Fault('数据无效')}
       if(!data || typeof data!=='object'||!equal(hash(auth.slice(7)),device))throw new Fault('请求无效',403);
-      const result=await (req.url==='/sync'?tasks.snapshot(data,viaTail):req.url==='/dictate'?dictate(data.audio):req.url==='/photo'?tasks.photo(data):tasks.send(data));
+      const result=await (req.url==='/sync'?tasks.snapshot(data,viaTail):req.url==='/dictate'?dictate(data.audio):req.url==='/file'?tasks.file(data):req.url==='/photo'?tasks.photo(data):tasks.send(data));
       if(req.url==='/sync' && tail)result.tailHost=tail.host;
       if(!equal(hash(auth.slice(7)),device))throw new Fault('已解除配对',401);
       answer(200,result);
@@ -240,6 +240,7 @@ async function main(){
       if(viaTail)lastTailSync=lastSync;
       return incremental?delta.encode({...data,tasks:boardTasks(dir,data.tasks)},args):data;
     },
+    async file(args){await ready();return tasks.file(args)},
     async photo(args){await ready();return tasks.photo(args)},
     async send(args){await ready();return tasks.send(args)}
   },dir,pfx,tail);
@@ -277,7 +278,7 @@ async function main(){
       try{await ready()}catch{res.writeHead(503);res.end();return;}
       return suggestionPage(req,res,route,tasks,()=>security.paired&&generation===pairingGeneration);
     }
-    if(req.method==='POST'){security.forget();pairingGeneration++;delta.clear();tasks.invalidate();tasks.suggestions.clear();lastSync=0;lastTailSync=0;lastRoute='';taskCount=0;res.writeHead(303,{Location:route});res.end();return;}
+    if(req.method==='POST'){security.forget();tasks.files.clear();pairingGeneration++;delta.clear();tasks.invalidate();tasks.suggestions.clear();lastSync=0;lastTailSync=0;lastRoute='';taskCount=0;res.writeHead(303,{Location:route});res.end();return;}
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"});
     const code=security.paired?'':'orbit1|'+ip+'|48731|'+pin+'|'+security.issue();
     res.end(`<!doctype html><html lang="zh"><meta charset="UTF-8"><title>Orbit · 连接电脑</title>

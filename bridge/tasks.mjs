@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {join,isAbsolute} from 'node:path';
+import {join,isAbsolute,resolve} from 'node:path';
 import {mkdir,stat} from 'node:fs/promises';
+import {Files} from './files.mjs';
 import os from 'node:os';
 import {pages,projectIndex} from './desktop.mjs';
 import {Suggestions,cleanSuggestion} from './suggestions.mjs';
@@ -125,7 +126,15 @@ export function visible(entries,cwd,turn) {
 export class Tasks {
   cache=new Map();
   recent=new Map();
-  invalidate(){this.cache.clear();this.recent.clear()}
+  files=new Files();
+  async file(args){
+    try{
+      const result=await this.files.chunk(args,async rec=>(await this.list()).some(t=>t.id===rec.id&&t.cwd&&isAbsolute(t.cwd)&&resolve(t.cwd)===rec.root));
+      if(result)return result;
+    }catch{}
+    throw new Fault('文件已变化或不在同步范围内，请刷新任务',404);
+  }
+  invalidate(){this.files.clear();this.cache.clear();this.recent.clear()}
   sent=new Map();
   busy=new Set();
   constructor(rpc,{allLocal=false,activity=()=>null,chatRoot=join(os.homedir(),'Documents','ChatGPT','随行对话')}={}){
@@ -335,6 +344,8 @@ export class Tasks {
       if(detail&&chat===true&&!detail.messages)detail.historyUnavailable=true;
     }
     if(detail){
+      if(detail.messages)detail.messages=detail.messages.map(({files,...m})=>m);
+      await this.files.decorate(target,detail);
       detail.suggestion=this.suggestions.view(id,detail);
       const card=cards.find(t=>t.id===id);
       card.status=detail.status;

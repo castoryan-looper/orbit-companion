@@ -250,3 +250,9 @@ input{background:white}textarea:focus,input:focus{border-color:#2b56c5}
 .md>:first-child,.md li>:first-child{margin-top:0}.md>:last-child,.md li>:last-child{margin-bottom:0}
 .bubble.reply:has(.md){min-width:0;width:100%}
 .summary .md{font-size:inherit;color:inherit;pointer-events:none}
+.orbitFile{display:flex;flex-wrap:wrap;align-items:center;max-width:100%;width:100%;margin:12px 0;padding:0;border:1px solid var(--rule);border-radius:16px;background:#fff;overflow:hidden;text-align:left;white-space:normal;color:var(--ink)}
+.orbitCover{position:relative;display:grid;place-items:center;width:100%;aspect-ratio:16/9;background:#eef1f6;overflow:hidden}
+.orbitCover img{position:absolute;width:100%;height:100%;object-fit:contain}
+.orbitCover i:not(:empty){position:absolute;display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:#151e33ba;color:white;font:18px sans-serif}
+.orbitCaption{flex:1;min-width:0;padding:12px 14px}.orbitCaption strong,.orbitCaption small{display:block;font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+.orbitCaption small{font-size:13px;color:var(--accent);margin-top:2px}.orbitFile>svg{margin-right:13px}
