@@ -6,6 +6,7 @@ const assert=require('node:assert/strict');
  const {Delta}=await import('../bridge/delta.mjs');
  const browser=await chromium.launch({channel:'chrome',headless:true,args:['--disable-background-networking','--disable-component-update']});
  const engines={primary:new Delta(),second:new Delta()};
+ let tailCalls=0;
  let hold=false,offline=false,revoked=false,paired=false,removed=[],sent=[],failures=[],disk={};
  const updated=Math.floor(Date.now()/1000)-900;
  const hosts={primary:'Studio',second:'Notebook'};
@@ -15,6 +16,7 @@ const assert=require('node:assert/strict');
   const page=await browser.newPage({viewport:{width:360,height:780},isMobile:true,hasTouch:true});
   page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(5000);
   await page.exposeFunction('dispatch',async(action,args)=>{
+    if(action==='connectTail'){tailCalls++;return {activeVpn:true}}
     if(action==='state')return {paired:true,devices:[device('primary'),...(paired?[device('second')]:[])]};
     if(action==='scan'){paired=true;return {paired:true,device:device('second')}}
     const k=args.computer;
@@ -46,7 +48,15 @@ const assert=require('node:assert/strict');
   const act=(a,k)=>tap('[data-act="'+a+'"]'+(k===undefined?'':'[data-id="'+k+'"]'));
   await page.goto(pathToFileURL(resolve(process.argv[2]||'app/src/main/assets/index.html')).href);
   await page.locator('.recents').waitFor();
-  await page.fill('#message','主机草稿');await act('connect');await act('scan');
+  await page.fill('#message','主机草稿');await act('connect');
+  assert.equal(tailCalls,0);
+  await act('autoTail');await page.waitForSelector('[data-act="autoTail"][aria-checked="true"]');
+  assert.equal(tailCalls,1);
+  await page.reload();await page.waitForTimeout(1200);
+  assert.equal(tailCalls,2);
+  await act('connect');await act('autoTail');await act('connectTail');
+  await page.waitForTimeout(200);assert.equal(tailCalls,3);
+  await act('chat');await page.fill('#message','主机草稿');await act('connect');await act('scan');
   await page.locator('.card').nth(1).waitFor();
   assert.equal(await page.locator('.group').count(),2);
   await page.screenshot({path:'build/computers.png'});

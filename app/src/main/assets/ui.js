@@ -702,7 +702,7 @@ function home(){
     <div id="counts">${tabs()}</div>
     <div id="list">${list()}</div>`;
 }
-let installedVersion="0.11.0";
+let installedVersion="0.11.1";
 let updateInfo=null,updateStep='',updateMessage='',updatePercent=0;
 function updateCard(){
   const u=updateInfo,checking=updateStep==='checking',downloading=updateStep==='downloading';
@@ -794,6 +794,28 @@ function manageComputer(pc){
     <button class="plain" data-act="clearCache" data-id="${esc(pc.key)}">清除这台电脑的对话缓存</button>
     <button class="plain muted" data-act="forget" data-id="${esc(pc.key)}">移除这台电脑</button>`);
 }
+const autoTail=()=>localStorage.getItem('autoTail')==='1';
+let tailAttempted=false,tailAttemptAt=0,tailPending=false,tailHint='';
+async function requestTail(manual=false){
+  if(!native||demo||paused||tailPending||(!manual&&(!autoTail()||tailAttempted||Date.now()-tailAttemptAt<15000)))return;
+  tailPending=tailAttempted=true;tailAttemptAt=Date.now();
+  const epochAtStart=epoch,started=tailAttemptAt;
+  const linked=()=>[...computers.values()].some(pc=>pc.online&&pc.info.network==='Tailscale');
+  try{
+    const result=await call('connectTail');
+    tailHint=result.activeVpn?'已检测到 VPN，保留当前连接':'已请求连接，正在检查电脑';
+    for(const delay of [1800,5000,12000])setTimeout(()=>{
+      if(paused||demo||epoch!==epochAtStart||tailAttemptAt!==started||(!manual&&!autoTail()))return;
+      if(!linked()||manual&&delay===1800)sync();
+      if(delay===12000&&!linked()&&![...computers.values()].some(pc=>pc.online)){
+        tailHint='电脑仍离线，请检查 Tailscale 登录、VPN 授权和电脑服务';
+        if(page==='connect'&&!modal)render();
+      }
+    },delay);
+
+  }catch(e){tailHint=e.message;toast(tailHint)}
+  finally{tailPending=false;if(page==='connect'&&!modal)render()}
+}
 function connection(){
   return `<header>${brand()}<span class="sub">Orbit ${esc(installedVersion)}</span></header><h1 class="title">${demo?'连接电脑':'我的电脑'}</h1>
     ${!demo?`<section class="panel pcPanel">${machinesList('manage')}
@@ -806,6 +828,9 @@ function connection(){
     <p>在 Windows 电脑上启动 Orbit，使用同一 Tailscale 网络或可信 Wi-Fi。每台电脑单独扫码，原有连接会保留。</p>
     <button class="primary" data-act="scan">${icon('scan')} ${demo?'扫描电脑配对码':'扫码添加电脑'}</button>
     <button class="plain" data-act="manual">粘贴配对串</button></section>
+    ${native&&!demo?`<section class="panel"><button class="row setting" style="width:100%;text-align:left" data-act="autoTail" role="switch" aria-checked="${autoTail()}"><div class="grow"><h3>打开 Orbit 自动连接 Tailscale</h3><div class="sub">需保留已登录的 Tailscale。已有 VPN 时跳过，退出时保持连接。</div></div><span class="toggle ${autoTail()?'yes':''}"></span></button>
+    <button class="plain" data-act="connectTail">立即连接并同步</button>
+    <div class="sub">${[...computers.values()].some(pc=>pc.online&&pc.info.network==='Tailscale')?'已通过 Tailscale 连接电脑':esc(tailHint)}</div></section>`:''}
     ${warn()}<button class="panel setting" data-act="slow">${icon('battery',24)}<div class="grow"><h3>省电同步</h3><div class="sub">${slow()?'前台每 30 秒刷新':'前台每 5–15 秒刷新'}，后台暂停</div></div><span class="toggle ${slow()?'yes':''}"></span></button>
     ${!demo?[...computers.values()].map(usageCard).join(''):''}
     <div id="updates">${updateCard()}</div>
@@ -971,6 +996,7 @@ function sync(force=false){
   // computer receives the conversation id, history cursor and model request.
   const list=selected?[owner()].filter(Boolean):[...computers.values()];
   plan();
+  if(list.length&&autoTail()&&!tailAttempted)setTimeout(()=>requestTail(),450);
   const jobs=list.map(pc=>poll(pc,force));
   return jobs[list.indexOf(owner())];
 }
@@ -1181,7 +1207,7 @@ window.backOrbit=()=>{
 };
 window.pauseOrbit=value=>{
   paused=value;
-  if(paused){clearTimeout(timer);checkedTask='';refreshSuggestion()}
+  if(paused){tailAttempted=false;clearTimeout(timer);checkedTask='';refreshSuggestion()}
   else if(demo)refreshSuggestion();
   else sync();
 };
@@ -1325,6 +1351,11 @@ document.addEventListener('click',e=>{
     case 'quick':$('#message').value=($('#message').value+id).slice(0,12000);drafts.set(selected,$('#message').value);growInput();return;
     case 'send':return submit();
     case 'close':return closeSheet();
+    case 'connectTail':return requestTail(true);
+    case 'autoTail':{
+      const enable=!autoTail();localStorage.setItem('autoTail',enable?'1':'0');
+      tailHint='';render();if(enable)requestTail(true);return;
+    }
     case 'slow':localStorage.setItem('slow',slow()?'no':'yes');render();plan();return;
     case 'scan':return pair(true);
     case 'tail':manage=id;modal='tail';return sheet('Tailscale 连接','<p class="help">输入电脑的 Tailscale IPv4 地址。验证原配对证书后优先使用此地址，无法连接时仍可通过局域网同步。</p><input id="tailip" type="text" maxlength="15" placeholder="100.x.x.x" autocomplete="off" autocorrect="off" spellcheck="false"><button class="primary" data-act="verifyTail">验证并连接</button>');

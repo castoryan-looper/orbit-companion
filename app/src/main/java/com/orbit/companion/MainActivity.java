@@ -54,6 +54,27 @@ public final class MainActivity extends Activity {
         setContentView(view);
         view.loadUrl("file:///android_asset/index.html");
     }
+    private void connectTailscale(String id){
+        if(isFinishing() || !hasWindowFocus()){fail(id,"请在 Orbit 前台重试");return;}
+        try{
+            android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
+            for(android.net.Network network:cm.getAllNetworks()){
+                android.net.NetworkCapabilities cap=cm.getNetworkCapabilities(network);
+                if(cap!=null && cap.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)){
+                    reply(id,new JSONObject().put("activeVpn",true));return;
+                }
+            }
+            Intent intent=new Intent("com.tailscale.ipn.CONNECT_VPN").setPackage("com.tailscale.ipn");
+            if(intent.resolveActivity(getPackageManager())!=null){
+                startActivity(intent);
+            }else if(!getPackageManager().queryBroadcastReceivers(intent,0).isEmpty()){
+                sendBroadcast(intent);
+            }else{
+                fail(id,"请安装或更新 Tailscale，登录并完成 VPN 授权");return;
+            }
+            reply(id,new JSONObject());
+        }catch(Exception e){fail(id,"无法启动 Tailscale，请检查登录和 VPN 授权");}
+    }
     private void reply(String id,JSONObject result){
         String b64=Base64.encodeToString(result.toString().getBytes(StandardCharsets.UTF_8),Base64.NO_WRAP);
         runOnUiThread(()->{if(view!=null)view.evaluateJavascript("window.receive("+JSONObject.quote(id)+",'"+b64+"')",null);});
@@ -78,7 +99,8 @@ public final class MainActivity extends Activity {
     }
     public final class Phone {
         @JavascriptInterface public void call(String id,String action,String data) {
-            if("otaCancel".equals(action)){
+            if("connectTail".equals(action)){runOnUiThread(()->connectTailscale(id));}
+            else if("otaCancel".equals(action)){
                 updates.cancelled.set(true);reply(id,new JSONObject());
             }else if("otaCheck".equals(action)||"otaDownload".equals(action)||"otaInstall".equals(action)){
                 updater.execute(()->{
