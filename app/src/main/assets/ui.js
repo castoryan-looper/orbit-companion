@@ -555,7 +555,7 @@ function chatBody(t){
     [...unique.values()].map(bubble).join('')+
     (d.historyUnavailable?'<p class="sub">部分历史暂不可用，请刷新</p>':'')+
     (t.status!=='done'?'<p class="sub liveStatus">'+esc(labels[t.status])+'</p>':'')+
-    d.queue.map(q=>`<div class="bubble user">${esc(q)}<small>已排队 · 尚未确认执行</small></div>`).join('');
+    d.queue.map(q=>`<div class="bubble user">${esc(q)}<small>${esc(d.queueState?.message||'已排队 · 尚未确认执行')}</small></div>`).join('')+(d.queueState?`<div class="note queueState" role="status">${esc(d.queueState.message)}${d.queueState.canStart?'<button data-act="runQueue">启动已有队列 / 核对重试</button>':''}</div>`:'');
 }
 function renderChat(){
   const t=current(),id=selected||'new-'+target;
@@ -1224,6 +1224,17 @@ document.addEventListener('paste',e=>{
   const files=[...(e.clipboardData?.files||[])].filter(f=>f.type.startsWith('image/'));
   if(files.length){e.preventDefault();importFiles(files)}
 });
+let queueConfirm=null;
+function askRunQueue(){
+  const t=current();if(!t?.detail)return;queueConfirm={id:selected,revision:t.detail.revision};
+  sheet('启动已有队列','<p>按原顺序启动已有排队消息，不复制或重发。若桌面占用，将等待释放；不会关闭桌面任务。</p><button class="primary" data-act="confirmQueue">确认启动调度</button>');
+}
+async function runQueue(b){
+  const t=current(),d=t?.detail,pc=owner();if(!t||!d||!pc?.online)return toast('请连接来源电脑');
+  if(queueConfirm?.id!==selected||queueConfirm?.revision!==d.revision)return toast('任务已变化，请重新确认');
+  queueConfirm=null;closeSheet();
+  b.disabled=true;try{const r=await remote(pc,'queue/run',{id:t.rawId||t.id,revision:d.revision});toast(r.message);await sync();}catch(e){toast(e.message)}finally{b.disabled=false}
+}
 document.addEventListener('click',e=>{
   if(!e.target.closest('#addMenu,[data-act="attach"]'))hideMenu();
   if(mediaBusy&&!e.target.closest('[data-act="voiceCancel"],[data-act="voiceStop"]'))return;
@@ -1244,8 +1255,10 @@ document.addEventListener('click',e=>{
   const {act,id}=b.dataset;
   switch(act){
     case 'olderHistory':return loadOlder();
+    case 'runQueue':return askRunQueue();
+    case 'confirmQueue':return runQueue(b);
     case 'sendModes':
-      modal='sendModes';return sheet('发送方式', (current()?.detail?.actions||[]).map(a=>'<button class="plain" data-act="setSendMode" data-id="'+a+'">'+modeNames[a]+'</button>').join('')+'<p class="help">默认排队，不主动恢复桌面任务。接续和即时指引仅在明确选择后使用；发送失败不会自动重发。</p>');
+      modal='sendModes';return sheet('发送方式', (current()?.detail?.actions||[]).map(a=>'<button class="plain" data-act="setSendMode" data-id="'+a+'">'+modeNames[a]+'</button>').join('')+'<p class="help">默认排队，空闲且未被桌面占用时自动启动。接续和即时指引仍需明确选择；结果不明时不会自动重发。</p>');
     case 'setSendMode':
       if(!(current()?.detail?.actions||[]).includes(id))return;
       modeChoices.set(selected,id);closeSheet();renderPrefs();growInput();return;

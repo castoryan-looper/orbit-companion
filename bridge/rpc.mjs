@@ -46,6 +46,7 @@ export class Rpc {
         // child has no other UI, so fail closed rather than hang on approval.
         if(msg.id!=null && !proxy){
           const decline=['item/commandExecution/requestApproval','item/fileChange/requestApproval'].includes(msg.method);
+          if(msg.params?.threadId)this.onApprovalNeeded?.(msg.params.threadId);
           const result=decline?{result:{decision:'decline'}}:{error:{code:-32601,message:'Needs a desktop client'}};
           child.stdin.write(JSON.stringify({id:msg.id,...result})+'\n');
         }
@@ -58,7 +59,7 @@ export class Rpc {
       else r.resolve(msg.result);
     });
     try {
-      const init=await this.call('initialize',{clientInfo:{name:'orbit_companion',title:'Orbit',version:'0.14.0'},capabilities:{experimentalApi:true}},proxy?3500:15000);
+      const init=await this.call('initialize',{clientInfo:{name:'orbit_companion',title:'Orbit',version:'0.14.1'},capabilities:{experimentalApi:true}},proxy?3500:15000);
       child.stdin.write(JSON.stringify({method:'initialized',params:{}})+'\n');
       this.proxy=proxy;
       return init;

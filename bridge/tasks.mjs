@@ -167,6 +167,7 @@ export class Tasks {
     if(this.rpc)this.rpc.onPrediction=null;
     this.rpc=rpc;this.catalog=null;this.usage=null;
     rpc.onPrediction=event=>this.suggestions.event(event);
+    rpc.onApprovalNeeded=id=>this.dispatcher?.approval(id);
     this.invalidate();
   }
   async suggestionChoices(){
@@ -239,7 +240,7 @@ export class Tasks {
       actions.includes('queue')&&queue.data.length===0&&t.canAcceptDirectInput!==false;
     const branchModel=detached&&!!turn?.id&&actions.includes('queue')&&['running','recent','done','stopped','failed'].includes(status);
     return {...data,status,actions,queueModel,branchModel,model:t.model||'',effort:t.reasoningEffort||'',revision:turn?.id||'',updated:t.updatedAt,
-      queue:(queue?.data||[]).map(q=>cut(inputText(q.input),600)),detached};
+      queue:(queue?.data||[]).map(q=>cut(inputText(q.input),600)),queueState:this.dispatcher?.describe(t.id,queue?.data||[])||null,detached};
   }
   history(id){
     return this.rpc.call('thread/turns/list',{threadId:id,limit:16,sortDirection:'desc',itemsView:'summary',deferImages:true},4500);
@@ -438,6 +439,19 @@ export class Tasks {
       return {id:threadId,message:'已在电脑上开始对话'};
     }catch{throw new Fault(threadId?'未确认首条消息，请先在任务列表检查，避免重复创建':'未能新建对话，请检查电脑端连接和项目',502)}
   }
+  async enqueue(params){
+    this.dispatcher?.prepare(params.threadId,params.clientUserMessageId);
+    const result=await this.rpc.call('thread/queue/add',params);
+    this.dispatcher?.accepted(params.clientUserMessageId,result.queuedSubmission?.id);
+    return result;
+  }
+  async runQueue({id,revision}){
+    const t=(await this.list()).find(t=>t.id===id);
+    if(!t||!this.dispatcher)throw new Fault('队列调度不可用，请更新电脑端',409);
+    const d=await this.detail(t);if(d.revision!==revision)throw new Fault('任务状态已变，请刷新',409);
+    try{const count=await this.dispatcher.adopt(id);return {message:count?'已启用原队列调度；启动状态会在对话中更新':'队列已变化，请刷新历史'};}
+    catch{throw new Fault('未能确认队列，请刷新后检查，勿重复发送',409)}
+  }
   async submit(id,mode,input,nonce,revision,choice){
     const t=(await this.list()).find(t=>t.id===id);
     if(!t)throw new Fault('该任务已不在同步范围内',404);
@@ -480,12 +494,12 @@ export class Tasks {
           try{await this.rpc.call('thread/settings/update',{threadId:id,...options})}
           catch{throw new Fault('电脑无法确认更换模型，未提交指引，请刷新后核对设置',409)}
           try{
-            await this.rpc.call('thread/queue/add',{threadId:id,input,clientUserMessageId:nonce});
+            await this.enqueue({threadId:id,input,clientUserMessageId:nonce});
           }catch{throw new Fault('已更新后续模型，未确认指引入队，请核对队列后再试',502)}
           return {message:'已为后续轮次切换模型并排队，本轮保持不变'};
         }
-        await this.rpc.call('thread/queue/add',params);
-        return {message:'已写入 Codex 队列，尚未确认执行'};
+        await this.enqueue(params);
+        return {message:this.dispatcher?'已排队，将在任务空闲且可接管时启动':'已写入 Codex 队列，尚未确认执行'};
       }
       if(d.detached) {
         // Only an explicit Continue can resume. Never bypass the thread writer lock.
