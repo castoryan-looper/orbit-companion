@@ -206,7 +206,7 @@ export class Tasks {
       if(turn && (!summary||turn.status!=='completed') && (desktopTurn||t.status.type==='active'||Date.now()/1000-t.updatedAt<600)){
         const events=await this.rpc.call('thread/items/list',{threadId:t.id,turnId:turn.id,limit:24,sortDirection:'desc',deferImages:true,deferOutput:{commandExecution:true,mcpToolCall:true}},3500).catch(()=>null);
         const timeline=visible(events?.data||[],t.cwd,turn).timeline.filter(i=>!i.older);
-        const recent=timeline.find(i=>i.type!=='tool'||i.state!=='completed')||timeline[0];
+        const recent=timeline.find(i=>['agent','answer','plan'].includes(i.type)&&i.text?.trim());
         if(recent){summary=recent.text;stage=recent.type}
       }
       summary=cut(summary,220);
@@ -333,7 +333,7 @@ export class Tasks {
       return limits.length?{updated:Math.floor(Date.now()/1000),limits}:null;
     }).catch(()=>null).then(result=>{
       entry.pending=false;
-      entry.until=Date.now()+(result?120000:30000);
+      entry.until=Date.now()+(result?45000:15000);
       return result;
     });
     return entry.promise;
@@ -384,7 +384,7 @@ export class Tasks {
       detail.suggestion=this.suggestions.view(id,detail);
       const card=cards.find(t=>t.id===id);
       card.status=detail.status;
-      const latest=detail.timeline.find(i=>!i.older&&['agent','answer','plan','file'].includes(i.type));
+      const latest=detail.timeline.find(i=>!i.older&&['agent','answer','plan'].includes(i.type)&&i.text?.trim());
       if(latest){card.stage=latest.type;card.summary=cut(oneLine(latest.text),145).replace('\n…（预览已截断）','…')}
     }
     const result={host:os.hostname(),shared:this.rpc.proxy,allLocal:this.allLocal,projectsUnavailable:!projects,

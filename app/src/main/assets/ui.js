@@ -256,7 +256,6 @@ function bubble(m){
     const src=recentPhotos.get(photoKey(p.source||p.key));
     return `<button data-act="sentPhoto" data-id="${esc(p.key)}" data-source="${esc(p.source||p.key)}">${src?`<img alt="图片 ${i+1}" src="${esc(src)}">`:icon('photo',18)+' 图片 '+(i+1)}</button>`;
   }).join('');
-  if(m.kind==='operation')return '<details class="chatOperation"><summary>执行记录</summary><p>'+esc(m.text)+'</p></details>';
   return `<div class="bubble ${m.kind==='progress'?'publicProgress ':''}${m.role==='user'?'user':'reply'}">${m.kind==='progress'?'<small>进度</small>':''}${photos?'<div class="sentPics">'+photos+'</div>':''}${m.role==='user'?esc(m.text):orbitMarkdown(m.text)+fileCards(m)}</div>`;
 }
 const projects=()=>data.projects||(demo?[...new Set(data.tasks.map(t=>t.project))].map(name=>({name,id:name})):[]);
@@ -534,22 +533,48 @@ async function loadOlder(){
   if(selected===id){render();if(stream)stream.scrollTop=top+stream.scrollHeight-before;}
  }catch(e){toast('较早记录未加载，请确认电脑端已更新后重试');}finally{h.loading=false;}
 }
+function recentBoard(){
+  const tasks=[...data.tasks].sort((a,b)=>b.updated-a.updated);
+  if(!tasks.length)return '';
+  const groups=[
+    {title:'正在进行',style:'active',items:tasks.filter(running)},
+    {title:'待处理',style:'attention',items:tasks.filter(needs)},
+    {title:'最近更新',style:'recent',items:tasks.filter(t=>!running(t)&&!needs(t)).slice(0,5)}
+  ];
+  const row=t=>{
+    const pc=computers.get(t.computer);
+    const summary=['tool','file'].includes(t.stage)||t.summary===t.title?'':t.summary;
+    return `<button class="homeTask" data-act="talk" data-id="${esc(t.id)}">
+      <span class="homeTaskMark ${esc(t.status)}">${mark(t)}</span>
+      <span class="homeTaskText"><strong>${esc(t.title)}</strong>
+        <small>${esc(t.project||'独立对话')}${pc?' · '+esc(nameOf(pc)):''}</small>
+        ${summary?`<span class="homeTaskSummary">${esc(summary)}</span>`:''}
+      </span><time>${age(t.updated)}</time>
+    </button>`;
+  };
+  return `<section class="recents homeBoard"><div class="line"><h2>任务动态</h2><button data-act="home">全部任务 ${icon('next',14)}</button></div>
+    ${groups.filter(g=>g.items.length).map(g=>`<section class="homeLane ${g.style}"><h3>${g.title} <span>${g.items.length}</span></h3>
+    ${g.items.slice(0,6).map(row).join('')}
+    ${g.items.length>6?'<button class="homeMore" data-act="home">查看更多任务</button>':''}</section>`).join('')}
+  </section>`;
+}
 function chatBody(t){
   if(!t){
-    const tasks=[...data.tasks].sort((a,b)=>b.updated-a.updated).slice(0,3);
     return `<div class="welcome"><div><h1>有什么可以帮你？</h1>
       ${multi()?`<button class="choose target" data-act="targets">${icon('pc',17)}<span>${esc(nameOf(owner()))}</span>${icon('down',16)}</button>`:''}
       <button class="choose" data-act="projects">${icon('folder',17)}<span>${esc(chosen()?.name||(projectId?'重新选择项目':'选择项目'))}</span>${icon('down',16)}</button>
       ${chosen()?'<p class="sub">将在此项目中工作，可修改项目文件</p>':''}
       </div></div>
-      ${tasks.length?`<div class="recents"><div class="line"><h2>继续对话</h2><button data-act="home">全部任务 ${icon('next',14)}</button></div>
-      ${tasks.map(x=>`<button data-act="talk" data-id="${esc(x.id)}"><span class="${x.status}">${mark(x)}</span><span class="ellipsis">${multi()?esc(nameOf(computers.get(x.computer)))+' · ':''}${esc(x.title)}</span><time>${age(x.updated)}</time></button>`).join('')}</div>`:''}`;
+      ${recentBoard()}`;
   }
   const d=t.detail;
   if(!d)return t.pendingText?`<div class="bubble user">${esc(t.pendingText)}</div><p class="sub">正在同步新对话…</p>`:empty(data.detailError?'暂时无法读取对话':'正在同步对话…');
-  const base=d.messages?.length?d.messages:d.historyUnavailable&&d.previousMessages?.length?d.previousMessages:d.timeline.filter(i=>['user','agent','answer','plan','tool','file'].includes(i.type)).reverse().map(i=>({role:i.type==='user'?'user':'assistant',kind:['agent','plan'].includes(i.type)?'progress':['tool','file'].includes(i.type)?'operation':'answer',text:i.text}));
+  const base=d.messages?.length?d.messages:d.historyUnavailable&&d.previousMessages?.length?d.previousMessages:d.timeline.filter(i=>['user','agent','answer','plan'].includes(i.type)).reverse().map(i=>({role:i.type==='user'?'user':'assistant',kind:['agent','plan'].includes(i.type)?'progress':'answer',text:i.text}));
   const archive=olderHistory.get(t.id),rows=[...(archive?.rows||[]),...base];
-  const unique=new Map();for(const row of rows)unique.set(row.key||JSON.stringify([row.role,row.kind,row.text]),row);
+  const unique=new Map();for(const row of rows){
+    if(row.kind==='operation'||!(row.text?.trim()||row.files?.length||row.photos?.length))continue;
+    unique.set(row.key||JSON.stringify([row.role,row.kind,row.text]),row);
+  }
   const cursor=archive?archive.cursor:d.historyCursor;
   return (cursor?'<button class="loadHistory" data-act="olderHistory">'+(archive?.loading?'正在加载…':'加载更早的对话')+'</button>':'')+
     [...unique.values()].map(bubble).join('')+
@@ -564,7 +589,7 @@ function renderChat(){
     $('#app').innerHTML=`<section class="chatPage"><header id="chatHead"></header><div id="chatWarning"></div><div id="chatStream" data-id="${esc(id)}"></div><div class="chatDock">${inputBar()}</div></section>`;
     drawPics();
   }
-  $('#chatHead').innerHTML=t?`${btn('back','back','返回')}<div class="grow"><h2 class="ellipsis">${esc(t.title)}</h2><div class="sub ellipsis">${multi()?esc(nameOf(owner()))+' · ':''}${esc(t.project)} · ${labels[t.status]}</div></div>${btn('refresh','refresh','刷新对话')}${btn('new','edit','新对话')}`:
+  $('#chatHead').innerHTML=t?`${btn('back','back','返回')}<div class="grow"><h2 class="ellipsis">${esc(t.title)}</h2><div class="sub ellipsis">${multi()?esc(nameOf(owner()))+' · ':''}${esc(t.project)} · ${labels[t.status]} · ${demo?'演示':online?routeName():'未连接'}</div></div>${btn('refresh','refresh','刷新对话')}${btn('new','edit','新对话')}`:
     `<div class="row"><h2 class="wordmark"><img src="orbit.svg" width="30" height="30" alt="">Orbit</h2>${demoPill()}</div>${btn('new','edit','新对话')}`;
   $('#chatWarning').innerHTML=warn();
   $('#nav').innerHTML=t?'':nav();
@@ -710,7 +735,7 @@ function home(){
     <div id="counts">${tabs()}</div>
     <div id="list">${list()}</div>`;
 }
-let installedVersion="0.14.3";
+let installedVersion="0.14.4";
 let updateInfo=null,updateStep='',updateMessage='',updatePercent=0;
 function updateCard(){
   const u=updateInfo,checking=updateStep==='checking',downloading=updateStep==='downloading';
@@ -839,7 +864,7 @@ function connection(){
     ${native&&!demo?`<section class="panel"><button class="row setting" style="width:100%;text-align:left" data-act="autoTail" role="switch" aria-checked="${autoTail()}"><div class="grow"><h3>打开 Orbit 自动连接 Tailscale</h3><div class="sub">需保留已登录的 Tailscale。已有 VPN 时跳过，退出时保持连接。</div></div><span class="toggle ${autoTail()?'yes':''}"></span></button>
     <button class="plain" data-act="connectTail">立即连接并同步</button>
     <div class="sub">${[...computers.values()].some(pc=>pc.online&&pc.info.network==='Tailscale')?'已通过 Tailscale 连接电脑':esc(tailHint)}</div></section>`:''}
-    ${warn()}<button class="panel setting" data-act="slow">${icon('battery',24)}<div class="grow"><h3>省电同步</h3><div class="sub">${slow()?'前台每 30 秒刷新':'前台每 5–15 秒刷新'}，后台暂停</div></div><span class="toggle ${slow()?'yes':''}"></span></button>
+    ${warn()}<button class="panel setting" data-act="slow">${icon('battery',24)}<div class="grow"><h3>省电同步</h3><div class="sub">${slow()?'前台每 30 秒刷新':'前台对话约 3 秒刷新'}，后台暂停</div></div><span class="toggle ${slow()?'yes':''}"></span></button>
     ${!demo?[...computers.values()].map(usageCard).join(''):''}
     <div id="updates">${updateCard()}</div>
     <div class="fine">${offlineSpeech?'普通话听写由手机离线完成，录音不会传给电脑。':'语音输入交给目标电脑转写。'}每次最长 60 秒。每台电脑单独加密保存任务索引和最近 24 段对话，每台最多 12 MB。移除电脑会清除它的缓存。仅显示电脑传来的本轮建议。<br>电脑需保持唤醒和联网。离线时可以查看缓存，指引不会转发到其他电脑。</div>`;
@@ -951,8 +976,8 @@ function compose(){
   renderPrefs();drawPics();
 }
 function plan(){
-  clearTimeout(timer);
-  if(!demo&&!paused)timer=setTimeout(()=>sync(),slow()?30000:selected||data.tasks.some(live)?5000:15000);
+  if(timer||demo||paused)return;
+  timer=setTimeout(()=>{timer=null;sync(false,true)},slow()?30000:selected?3000:6000);
 }
 function restoreThread(id){
   const pc=owner(),raw=current()?.rawId;
@@ -993,31 +1018,39 @@ function refreshBubbles(stream,html,init,nearEnd){
   if(anchor?.isConnected)stream.scrollTop+=anchor.getBoundingClientRect().top-offset;
 }
 const blockingSheet=()=>!!picker||modal&&(modal!=='compose'||(!modelDrafts.has(selected)&&($('#message')?.value||pictures().length)));
-function sync(force=false){
+function sync(force=false,scheduled=false){
   if(demo){if(force)toast('当前是演示任务，请在「连接」配对电脑');return;}
   if(paused||blockingSheet()||sending||mediaBusy||connecting){plan();return}
   combine();
-  // An unreachable computer must not hold up the others. Only the selected
-  // computer receives the conversation id, history cursor and model request.
-  const list=selected?[owner()].filter(Boolean):[...computers.values()];
+  const active=owner(),now=Date.now();
+  // Keep other computers fresh while the selected conversation is open.
+  const list=[...computers.values()].filter(pc=>{
+    if(force||!scheduled&&(!selected||pc===active))return true;
+    const interval=pc.error?Math.min(30000,6000*2**Math.min(pc.failures||0,3)):selected&&pc!==active?12000:0;
+    return now-(pc.attempted||0)>=interval;
+  });
   plan();
   if(list.length&&autoTail()&&!tailAttempted)setTimeout(()=>requestTail(),450);
   const jobs=list.map(pc=>poll(pc,force));
-  return jobs[list.indexOf(owner())];
+  return jobs[list.indexOf(active)];
 }
 async function poll(pc,force){
-  const id=selected,raw=id?current()?.rawId:'',chat=page==='chat',token=epoch;
-  if(id&&(!raw||owner()!==pc))return;
-  const withUsage=page==='connect';
+  const taskForPeer=()=>owner()===pc?selected:'';
+  const id=taskForPeer(),raw=id?current()?.rawId:'',chat=!!id&&page==='chat',token=epoch;
+  if(id&&!raw)return;
+  const withUsage=true;
+  const changedContext=()=>id!==taskForPeer()||chat!==(!!taskForPeer()&&page==='chat');
   const context=JSON.stringify([raw,chat,withUsage]);
   if(pc.busy){
     if(force||pc.context!==context||pc.sequence!==pc.started)pc.repeat=true;
+    if(force)pc.repeatForce=true;
     return;
   }
   pc.busy=true;pc.context=context;pc.started=pc.sequence;loading=true;
+  pc.attempted=Date.now();
   let repaint=true;
   const removed=()=>epoch!==token||computers.get(pc.key)!==pc;
-  const outdated=()=>removed()||pc.started!==pc.sequence||id!==selected||blockingSheet()||sending||mediaBusy||connecting||chat!==(page==='chat')||withUsage!==(page==='connect');
+  const outdated=()=>removed()||pc.started!==pc.sequence||changedContext()||paused||sending||mediaBusy||connecting;
   try{
     if(id)await restoreThread(id);
     if(outdated())return;
@@ -1058,7 +1091,7 @@ async function poll(pc,force){
       pc.rows=rows;
       pc.info={usage:pc.info.usage,...next,tasks:undefined,detail:undefined};
       combine();
-      if(modal==='compose'){
+      if(id&&modal==='compose'&&!blockingSheet()){
         if(next.detail?.revision!==sheetRevision||!preferred()){
           closeSheet();toast('任务已变化，请核对进度后发送');
         }else{renderPrefs();growInput()}
@@ -1070,27 +1103,29 @@ async function poll(pc,force){
       repaint=false;
     }
     if(next.host)pc.name=next.host;
-    pc.info.network=next.network;
+    if(next.network)pc.info.network=next.network;
     if(next.routeDiscovered)setTimeout(()=>sync(),120);
-    pc.online=true;pc.offline=false;pc.error='';pc.last=Date.now()/1000;
+    pc.online=true;pc.offline=false;pc.error='';pc.failures=0;pc.last=Date.now()/1000;
     if(force&&(!multi()||selected))toast('已同步 '+pc.rows.length+' 个任务');
   }catch(err){
     if(!removed()){
       pc.online=false;pc.error=err.message;
+      pc.failures=(pc.failures||0)+1;
       pc.offline=!!pc.last&&!pc.info.version;
       if(owner()===pc)checkedTask='';
       if(err.revoked){const name=nameOf(pc);dropComputer(pc);toast(name+' 配对已解除')}
     }
   }finally{
     pc.busy=false;
-    const again=pc.repeat;pc.repeat=false;
+    const again=pc.repeat,repeatForce=pc.repeatForce;
+    pc.repeat=false;pc.repeatForce=false;
     combine();
     if(!paused&&!sending&&!mediaBusy&&!connecting&&!picker){
       if(repaint&&!modal)render();
       else if($('#message')){renderPrefs();growInput()}
     }
-    if(!removed()&&(again||id!==selected||chat!==(page==='chat')||withUsage!==(page==='connect'))&&(!selected||owner()===pc)&&!blockingSheet()&&!sending&&!mediaBusy&&!connecting&&!paused){
-      poll(pc,!!again);
+    if(!removed()&&(again||changedContext())&&!blockingSheet()&&!sending&&!mediaBusy&&!connecting&&!paused){
+      poll(pc,!!repeatForce);
     }
     plan();
   }
@@ -1206,7 +1241,7 @@ window.backOrbit=()=>{
 };
 window.pauseOrbit=value=>{
   paused=value;
-  if(paused){tailAttempted=false;clearTimeout(timer);checkedTask='';refreshSuggestion()}
+  if(paused){tailAttempted=false;clearTimeout(timer);timer=null;checkedTask='';refreshSuggestion()}
   else if(demo)refreshSuggestion();
   else {
     // A resume can race a request that started before the latest prediction.
@@ -1215,6 +1250,7 @@ window.pauseOrbit=value=>{
   }
 };
 document.addEventListener('visibilitychange',()=>window.pauseOrbit(document.hidden));
+window.addEventListener('online',()=>{if(!paused)sync()});
 document.addEventListener('input',e=>{
   if(e.target.id==='q'){query=e.target.value;folded.clear();$('#list').innerHTML=list();}
   if(e.target.id==='message'){if(!e.target.value)accepted.delete(selected);drafts.set(selected,e.target.value);growInput()}
@@ -1374,7 +1410,7 @@ document.addEventListener('click',e=>{
       const enable=!autoTail();localStorage.setItem('autoTail',enable?'1':'0');
       tailHint='';render();if(enable)requestTail(true);return;
     }
-    case 'slow':localStorage.setItem('slow',slow()?'no':'yes');render();plan();return;
+    case 'slow':localStorage.setItem('slow',slow()?'no':'yes');clearTimeout(timer);timer=null;render();plan();return;
     case 'scan':return pair(true);
     case 'tail':manage=id;modal='tail';return sheet('Tailscale 连接','<p class="help">输入电脑的 Tailscale IPv4 地址。验证原配对证书后优先使用此地址，无法连接时仍可通过局域网同步。</p><input id="tailip" type="text" maxlength="15" placeholder="100.x.x.x" autocomplete="off" autocorrect="off" spellcheck="false"><button class="primary" data-act="verifyTail">验证并连接</button>');
     case 'verifyTail':{

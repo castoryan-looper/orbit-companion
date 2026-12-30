@@ -146,6 +146,24 @@ input{background:white}textarea:focus,input:focus{border-color:#2b56c5}
 .recents>button{width:100%;justify-content:flex-start;gap:12px;min-height:53px}
 .recents>button+button{border-top:1px solid #f3f4f6}
 .recents>button .ellipsis{flex:1}
+.homeBoard .line{border-bottom:0;margin-bottom:8px}
+.homeBoard .line h2{font-size:18px;font-weight:650;color:inherit}
+.homeLane{border:1px solid var(--rule);border-radius:16px;margin-bottom:10px;overflow:hidden}
+.homeLane h3{font-size:13px;font-weight:650;margin:0;padding:9px 13px;background:#f5f6f8}
+.homeLane.active h3{background:#edf4ff;color:#18457e}
+.homeLane.attention h3{background:#fff4e5;color:#854707}
+.homeLane h3 span{margin-left:4px;font-variant-numeric:tabular-nums}
+.homeTask{width:100%;padding:10px 12px;display:flex;align-items:flex-start;justify-content:flex-start;gap:9px;text-align:left}
+.homeTask+.homeTask{border-top:1px solid var(--rule)}
+.homeTaskMark{flex:none;color:var(--secondary);margin-top:2px}
+.homeTaskMark.running{color:#235bb0}
+.homeTaskText{flex:1;min-width:0}
+.homeTaskText strong,.homeTaskText small,.homeTaskSummary{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.homeTaskText strong{font-size:14px}
+.homeTaskText small,.homeTask time{color:var(--secondary);font-size:11px}
+.homeTask time{flex:none}
+.homeTaskSummary{font-size:12px;color:var(--secondary);margin-top:3px}
+.homeMore{width:100%;justify-content:center;color:var(--accent);border-top:1px solid var(--rule);font-size:13px}
 .thread{padding:10px 0 16px;gap:16px}
 .bubble{font-size:16px;line-height:1.72;white-space:pre-wrap;user-select:text;overflow-wrap:anywhere}
 .bubble.user{background:#f1f2f4;padding:10px 16px;border-radius:21px;max-width:88%;align-self:flex-end}
