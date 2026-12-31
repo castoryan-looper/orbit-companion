@@ -308,12 +308,14 @@ public final class MainActivity extends Activity {
         if(view!=null)view.evaluateJavascript("window.backOrbit ? window.backOrbit() : false",value->{if(!"true".equals(value))moveTaskToBack(true);});
     }
     @Override protected void onPause(){
+        BackgroundSync.foreground=false;
         resumed=false;if(voice!=null)voice.stop(true);
         if(view!=null){view.evaluateJavascript("window.pauseOrbit && window.pauseOrbit(true)",null);view.onPause();}
         super.onPause();
     }
     @Override protected void onResume(){
         super.onResume();
+        BackgroundSync.foreground=true;
         resumed=true;
         if(view!=null){view.onResume();view.evaluateJavascript("window.pauseOrbit && window.pauseOrbit(false)",null);}
     }

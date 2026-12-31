@@ -1,6 +1,7 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.orbit.companion" android:versionCode="21" android:versionName="0.14.4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.orbit.companion" android:versionCode="22" android:versionName="0.14.5">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="32"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
@@ -10,6 +11,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <queries><package android:name="com.tailscale.ipn"/></queries>
     <application android:label="Orbit" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/Orbit">
+        <service android:name=".BackgroundSync" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
         <provider android:name=".UpdateProvider" android:authorities="com.orbit.companion.updates" android:exported="false" android:grantUriPermissions="true"/>
         <provider android:name=".CaptureProvider" android:authorities="com.orbit.companion.photo" android:exported="false" android:grantUriPermissions="true"/>
         <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize" android:windowSoftInputMode="adjustResize">

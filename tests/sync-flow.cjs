@@ -19,6 +19,7 @@ const assert=require('node:assert/strict');
    if(action==='otaCheck')return {newer:true,version:'9.0.0',kind:'小包',notes:'<img src=x> 更新说明',size:3456789};
    if(action==='otaDownload')return {newer:true,version:'9.0.0',kind:'小包',size:3456789,ready:true};
    if(action==='otaInstall')return {permission:true};
+   if(action==='cachedDevices')return {devices:[]};
    assert.equal(action,'sync');
    const id=args.id;
    const detail=id?{revision:'rev1',timeline:[],queue:[],actions:['continue'],results:[],status:'done',

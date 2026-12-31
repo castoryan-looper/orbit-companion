@@ -102,9 +102,9 @@ function addComputer(device){
     }
   }
   const disk=device.cached||{};
-  const pc={key,name:disk.host||'电脑 '+(computers.size+1),info:{},frames:new OrbitSync(),session:device.cacheSession||'',
+  const pc={key,name:disk.host||'电脑 '+(computers.size+1),info:{usage:disk.usage},frames:new OrbitSync(),session:device.cacheSession||'',
     online:false,busy:false,last:disk.time||0,offline:!!disk.tasks?.length,error:'',rows:[],reads:new Map(),draft:{}};
-  pc.rows=(disk.tasks||[]).map(t=>localRow(pc,{...t,summary:'上次同步的状态'}));
+  pc.rows=(disk.tasks||[]).map(t=>localRow(pc,t));
   computers.set(key,pc);
   return pc;
 }
@@ -568,7 +568,11 @@ function chatBody(t){
       ${recentBoard()}`;
   }
   const d=t.detail;
-  if(!d)return t.pendingText?`<div class="bubble user">${esc(t.pendingText)}</div><p class="sub">正在同步新对话…</p>`:empty(data.detailError?'暂时无法读取对话':'正在同步对话…');
+  if(!d){
+    if(t.pendingText)return `<div class="bubble user">${esc(t.pendingText)}</div><p class="sub">正在同步新对话…</p>`;
+    if(t.summary&&t.summary!==t.title)return `<div class="bubble publicProgress reply"><small>最近同步的进度</small>${esc(t.summary)}</div>`;
+    return empty(data.detailError?'暂时无法读取对话':'正在同步对话…');
+  }
   const base=d.messages?.length?d.messages:d.historyUnavailable&&d.previousMessages?.length?d.previousMessages:d.timeline.filter(i=>['user','agent','answer','plan'].includes(i.type)).reverse().map(i=>({role:i.type==='user'?'user':'assistant',kind:['agent','plan'].includes(i.type)?'progress':'answer',text:i.text}));
   const archive=olderHistory.get(t.id),rows=[...(archive?.rows||[]),...base];
   const unique=new Map();for(const row of rows){
@@ -578,6 +582,7 @@ function chatBody(t){
   const cursor=archive?archive.cursor:d.historyCursor;
   return (cursor?'<button class="loadHistory" data-act="olderHistory">'+(archive?.loading?'正在加载…':'加载更早的对话')+'</button>':'')+
     [...unique.values()].map(bubble).join('')+
+    (d.cached&&t.summary&&t.summary!==t.title&&!rows.some(row=>row.text===t.summary)?`<div class="bubble publicProgress reply"><small>最近同步的进度</small>${esc(t.summary)}</div>`:'')+
     (d.historyUnavailable?'<p class="sub">部分历史暂不可用，请刷新</p>':'')+
     (t.status!=='done'?'<p class="sub liveStatus">'+esc(labels[t.status])+'</p>':'')+
     d.queue.map(q=>`<div class="bubble user">${esc(q)}<small>${esc(d.queueState?.message||'已排队 · 尚未确认执行')}</small></div>`).join('')+(d.queueState?`<div class="note queueState" role="status">${esc(d.queueState.message)}${d.queueState.canStart?'<button data-act="runQueue">启动已有队列 / 核对重试</button>':''}</div>`:'');
@@ -735,7 +740,7 @@ function home(){
     <div id="counts">${tabs()}</div>
     <div id="list">${list()}</div>`;
 }
-let installedVersion="0.14.4";
+let installedVersion="0.14.5";
 let updateInfo=null,updateStep='',updateMessage='',updatePercent=0;
 function updateCard(){
   const u=updateInfo,checking=updateStep==='checking',downloading=updateStep==='downloading';
@@ -864,7 +869,7 @@ function connection(){
     ${native&&!demo?`<section class="panel"><button class="row setting" style="width:100%;text-align:left" data-act="autoTail" role="switch" aria-checked="${autoTail()}"><div class="grow"><h3>打开 Orbit 自动连接 Tailscale</h3><div class="sub">需保留已登录的 Tailscale。已有 VPN 时跳过，退出时保持连接。</div></div><span class="toggle ${autoTail()?'yes':''}"></span></button>
     <button class="plain" data-act="connectTail">立即连接并同步</button>
     <div class="sub">${[...computers.values()].some(pc=>pc.online&&pc.info.network==='Tailscale')?'已通过 Tailscale 连接电脑':esc(tailHint)}</div></section>`:''}
-    ${warn()}<button class="panel setting" data-act="slow">${icon('battery',24)}<div class="grow"><h3>省电同步</h3><div class="sub">${slow()?'前台每 30 秒刷新':'前台对话约 3 秒刷新'}，后台暂停</div></div><span class="toggle ${slow()?'yes':''}"></span></button>
+    ${warn()}<button class="panel setting" data-act="slow">${icon('battery',24)}<div class="grow"><h3>省电同步</h3><div class="sub">${slow()?'前台每 30 秒刷新':'前台对话约 3 秒刷新'}。后台约 15 分钟更新摘要，由系统调度。</div></div><span class="toggle ${slow()?'yes':''}"></span></button>
     ${!demo?[...computers.values()].map(usageCard).join(''):''}
     <div id="updates">${updateCard()}</div>
     <div class="fine">${offlineSpeech?'普通话听写由手机离线完成，录音不会传给电脑。':'语音输入交给目标电脑转写。'}每次最长 60 秒。每台电脑单独加密保存任务索引和最近 24 段对话，每台最多 12 MB。移除电脑会清除它的缓存。仅显示电脑传来的本轮建议。<br>电脑需保持唤醒和联网。离线时可以查看缓存，指引不会转发到其他电脑。</div>`;
@@ -996,8 +1001,8 @@ function restoreThread(id){
 }
 function persistDelta(pc,id,patch,snap){
   if(!pc.session)return;
-  const args={session:pc.session,host:snap.host};
-  if(patch.sections.tasks||pc.info.host!==snap.host)args.tasks=snap.tasks.map(({id,title,project,projectId,projectOrder,updated,status})=>({id,title,project,projectId,projectOrder,updated,status}));
+  const args={session:pc.session,host:snap.host,usage:snap.usage,network:snap.network};
+  if(patch.sections.tasks||pc.info.host!==snap.host||pc.info.usage?.updated!==snap.usage?.updated)args.tasks=snap.tasks.map(({id,title,project,projectId,projectOrder,updated,status,stage,summary})=>({id,title,project,projectId,projectOrder,updated,status,stage,summary}));
   if(id&&patch.hasDetail&&['timeline','results','messages'].some(k=>patch.sections[k]))args.thread=pc.frames.disk(id);
   if(args.tasks||args.thread)remote(pc,'cacheWrite',args).catch(()=>{
     if(!cacheNotice){cacheNotice=true;toast('本次未能保存离线缓存，仍可在线使用')}
@@ -1247,6 +1252,24 @@ window.pauseOrbit=value=>{
     // A resume can race a request that started before the latest prediction.
     for(const pc of computers.values())if(pc.busy)pc.repeat=true;
     sync();
+    const token=epoch;
+    call('cachedDevices').then(result=>{
+      if(paused||epoch!==token)return;
+      let changed=false;
+      for(const device of result.devices||[]){
+        const pc=computers.get(device.key),disk=device.cached;
+        if(!pc||!disk?.background||!Array.isArray(disk.tasks)||disk.time<=pc.last)continue;
+        const rows=disk.tasks.map(t=>{
+          const row=localRow(pc,t),old=pc.rows.find(r=>r.id===row.id);
+          if(old?.detail)row.detail={...old.detail,cached:true,actions:[]};
+          return row;
+        });
+        if(selected&&owner()===pc)checkedTask='';
+        pc.rows=rows;pc.info.usage=disk.usage;pc.last=disk.time;pc.offline=true;
+        changed=true;
+      }
+      if(changed&&!modal&&!sending&&!mediaBusy&&!picker)render();
+    }).catch(()=>{});
   }
 };
 document.addEventListener('visibilitychange',()=>window.pauseOrbit(document.hidden));

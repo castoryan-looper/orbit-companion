@@ -90,7 +90,9 @@ final class Transport {
                 try {checkPin((X509Certificate)session.getPeerCertificates()[0],pin);return url.getHost().equals(name);}
                 catch(Exception e){return false;}
             });
-            c.setConnectTimeout(6000); c.setReadTimeout("dictate".equals(route)?45000:30000); c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(body.optBoolean("background")?12000:"dictate".equals(route)?45000:30000);
+            c.setInstanceFollowRedirects(false);
             c.setRequestMethod("POST"); c.setRequestProperty("Content-Type","application/json; charset=utf-8");
             c.setRequestProperty("Authorization","Bearer "+cfg.getString("key"));
             if("sync".equals(route))c.setRequestProperty("Accept-Encoding","gzip");
@@ -152,7 +154,7 @@ final class Transport {
         if(tailAddress(host))retryTailAt=0;
         String announced=response.optString("tailHost","");
         response.remove("tailHost");
-        if(tailAddress(announced) && !announced.equals(cfg.optString("tailHost",""))){
+        if(!args.optBoolean("background") && tailAddress(announced) && !announced.equals(cfg.optString("tailHost",""))){
             cfg.put("tailHost",announced);
             save(cfg);
             retryTailAt=0;
@@ -197,6 +199,7 @@ final class Transport {
                 if(lastGood==null)throw new IOException();
                 return postTo(load(),action,args,lastGood);
             case "sync":
+            case "backgroundSync":
                 return sync(load(),args);
             default:throw new IOException();
         }

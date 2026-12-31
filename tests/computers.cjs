@@ -17,7 +17,7 @@ const assert=require('node:assert/strict');
   page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(5000);
   await page.exposeFunction('dispatch',async(action,args)=>{
     if(action==='connectTail'){tailCalls++;return {activeVpn:true}}
-    if(action==='state')return {paired:true,devices:[device('primary'),...(paired?[device('second')]:[])]};
+    if(action==='state'||action==='cachedDevices')return {paired:true,devices:[device('primary'),...(paired?[device('second')]:[])]};
     if(action==='scan'){paired=true;return {paired:true,device:device('second')}}
     const k=args.computer;
     if(!hosts[k]||args.session&&args.session!==k+'-session'||args.id&&args.id!=='same')failures.push([action,args]);

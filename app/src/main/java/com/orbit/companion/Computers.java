@@ -38,14 +38,42 @@ final class Computers {
         void saveIndex(JSONObject src)throws Exception{
             JSONArray tasks=src.getJSONArray("tasks"),index=new JSONArray();
             for(int i=0;i<tasks.length();i++){
-                index.put(new JSONObject(tasks.getJSONObject(i),new String[]{"id","title","project","projectId","projectOrder","updated","status"}));
+                index.put(new JSONObject(tasks.getJSONObject(i),new String[]{"id","title","project","projectId","projectOrder","updated","status","stage","summary"}));
             }
             synchronized(vault){
                 if(peers.get(id)!=this)return;
                 vault.allow(index);
-                vault.save(Vault.INDEX,new JSONObject().put("tasks",index).put("host",src.optString("host"))
+                JSONObject record=new JSONObject().put("tasks",index).put("host",src.optString("host"))
+                    .put("background",src.optBoolean("background")).put("network",src.optString("network"))
+                    .put("usage",src.opt("usage")).put("version",src.optString("version"));
+                vault.save(Vault.INDEX,record
                     .put("time",System.currentTimeMillis()/1000).toString());
             }
+        }
+    }
+    void refreshBackground(){
+        for(Peer p:peers.values()){
+            if(BackgroundSync.foreground||Thread.currentThread().isInterrupted())return;
+            try{
+                // A separate read-only transport avoids blocking foreground calls.
+                Transport reader=new Transport(context,p.id);
+                JSONObject cached=p.vault.load(Vault.INDEX);
+                JSONObject args=new JSONObject().put("version",cached.optString("version"))
+                    .put("withUsage",true).put("background",true);
+                JSONObject reply=reader.request("backgroundSync",args);
+                synchronized(p.vault){
+                    if(BackgroundSync.foreground||Thread.currentThread().isInterrupted()||peers.get(p.id)!=p)continue;
+                    if(reply.optBoolean("revoked")){
+                        p.vault.revoke();
+                        continue;
+                    }
+                    if(reply.has("tasks"))p.saveIndex(reply.put("background",true));
+                    else if(reply.optBoolean("unchanged")&&cached.has("tasks")&&
+                        p.vault.load(Vault.INDEX).optString("version").equals(cached.optString("version"))){
+                        p.saveIndex(cached.put("background",true).put("network",reply.optString("network")));
+                    }
+                }
+            }catch(Exception ignored){ /* Keep the last successful snapshot for offline use. */ }
         }
     }
     private Computers(Context ctx){
@@ -107,15 +135,20 @@ final class Computers {
         }
     }
     JSONObject request(String action,JSONObject args)throws Exception{
-        if(action.equals("state")){
+        if(action.equals("state")||action.equals("cachedDevices")){
             JSONArray devices=new JSONArray();
             for(String id:new TreeSet<>(peers.keySet())){
                 Peer p=peers.get(id);
                 if(p!=null)devices.put(p.descriptor());
             }
+            if(action.equals("state"))BackgroundSync.schedule(context,devices.length()>0);
             return new JSONObject().put("paired",devices.length()>0).put("devices",devices);
         }
-        if(action.equals("pair"))return pair(args);
+        if(action.equals("pair")){
+            JSONObject result=pair(args);
+            if(result.optBoolean("paired"))BackgroundSync.schedule(context,true);
+            return result;
+        }
         String id=args.getString("computer");
         args.remove("computer");
         Peer p=peers.get(id);
