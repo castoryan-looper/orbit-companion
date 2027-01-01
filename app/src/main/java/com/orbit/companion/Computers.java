@@ -51,6 +51,16 @@ final class Computers {
             }
         }
     }
+    void pollDot(){
+        for(Peer p:peers.values()){
+            if(Thread.currentThread().isInterrupted())return;
+            try{
+                JSONObject args=new JSONObject().put("dotOnly",true).put("background",true).put("after",DotWatch.after(context,p.id));
+                JSONObject reply=new Transport(context,p.id).request("backgroundSync",args);
+                if(peers.get(p.id)==p)DotWatch.accept(context,p.id,reply);
+            }catch(Exception ignored){}
+        }
+    }
     void refreshBackground(){
         for(Peer p:peers.values()){
             if(BackgroundSync.foreground||Thread.currentThread().isInterrupted())return;
@@ -60,6 +70,7 @@ final class Computers {
                 JSONObject cached=p.vault.load(Vault.INDEX);
                 JSONObject args=new JSONObject().put("version",cached.optString("version"))
                     .put("withUsage",true).put("background",true);
+                args.put("dotAfter",DotWatch.after(context,p.id));
                 JSONObject reply=reader.request("backgroundSync",args);
                 synchronized(p.vault){
                     if(BackgroundSync.foreground||Thread.currentThread().isInterrupted()||peers.get(p.id)!=p)continue;
@@ -67,6 +78,7 @@ final class Computers {
                         p.vault.revoke();
                         continue;
                     }
+                    try{DotWatch.accept(context,p.id,reply);}catch(Exception ignored){}
                     if(reply.has("tasks"))p.saveIndex(reply.put("background",true));
                     else if(reply.optBoolean("unchanged")&&cached.has("tasks")&&
                         p.vault.load(Vault.INDEX).optString("version").equals(cached.optString("version"))){
@@ -156,7 +168,9 @@ final class Computers {
         synchronized(p){
             if(peers.get(id)!=p)throw new IOException();
             if(action.equals("forget")){remove(p);return new JSONObject();}
+            if(action.equals("sync"))args.put("dotAfter",DotWatch.after(context,id));
             JSONObject response=p.link.request(action,args);
+            if(action.equals("sync"))try{DotWatch.accept(context,id,response);}catch(Exception ignored){}
             if(response.optBoolean("revoked"))remove(p);
             else if(action.equals("sync")&&response.has("tasks")){
                 try{p.saveIndex(response);}catch(Exception ignored){}

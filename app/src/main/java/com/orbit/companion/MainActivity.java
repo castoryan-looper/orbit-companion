@@ -33,6 +33,7 @@ public final class MainActivity extends Activity {
     private String installingVersion;
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        DotWatch.setup(this);
         if(saved!=null)installingVersion=saved.getString("installingVersion");
         java.io.File[] old=getCacheDir().listFiles((dir,name)->name.matches("shot-[0-9a-f-]{36}\\.jpg"));
         if(old!=null)for(java.io.File file:old)file.delete();
@@ -158,6 +159,8 @@ public final class MainActivity extends Activity {
                         reply(id,computers.cache(action,new JSONObject(data)));
                     }catch(Exception e){fail(id,"无法读写手机缓存");}
                 });
+            }else if("dotSettings".equals(action)){
+                runOnUiThread(()->{DotWatch.settings(MainActivity.this);reply(id,new JSONObject());});
             }else if("nextIntent".equals(action)){
                 try{
                     JSONObject info=new JSONObject(data);

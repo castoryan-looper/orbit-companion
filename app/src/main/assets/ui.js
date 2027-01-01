@@ -740,7 +740,7 @@ function home(){
     <div id="counts">${tabs()}</div>
     <div id="list">${list()}</div>`;
 }
-let installedVersion="0.14.5";
+let installedVersion="0.15.0";
 let updateInfo=null,updateStep='',updateMessage='',updatePercent=0;
 function updateCard(){
   const u=updateInfo,checking=updateStep==='checking',downloading=updateStep==='downloading';
@@ -748,7 +748,7 @@ function updateCard(){
   const size=u?(u.size/1048576).toFixed(1)+' MB':'';
   const title=checking?'正在检查 GitHub…':downloading?'正在下载更新':u?.newer?'发现新版本 '+u.version:'应用更新';
   const note=updateMessage||(u?.newer?u.kind+' · '+size:'通过 GitHub Releases 检查新版本');
-  return `<section class="panel updates"><div class="row"><span class="glyph code">${icon('refresh',21)}</span>
+  return `<section class="panel updates"><div class="row"><div class="grow"><h3>Dot 消息提醒</h3><div class="sub">通知权限、最近检查与快速监测</div></div><button data-act="dotSettings">设置</button></div></section><section class="panel updates"><div class="row"><span class="glyph code">${icon('refresh',21)}</span>
     <div class="grow"><h3>${esc(title)}</h3><div class="sub" id="updateNote">${esc(note)}</div></div>
     ${!pending?'<button data-act="otaCheck">检查更新</button>':''}</div>
     ${u?.newer&&u.notes?`<details><summary>本次更新</summary><p>${esc(u.notes)}</p></details>`:''}
@@ -1375,6 +1375,7 @@ document.addEventListener('click',e=>{
       return;
     }
     case 'unzoom':$('#zoom')?.remove();return;
+    case 'dotSettings':return call('dotSettings',{}).catch(()=>toast('请在新版 Android 客户端设置'));
     case 'otaCheck':case 'otaDownload':case 'otaInstall':case 'otaCancel':return updateAction(act);
     case 'targets':modal='targets';return sheet('选择工作电脑',machinesList('setTarget')+'<p class="help">每台电脑单独保留草稿、项目和模型。已创建的对话始终由原电脑处理。</p>');
     case 'startOn':case 'setTarget':

@@ -142,11 +142,11 @@ final class Transport {
         boolean preferTail=hasTail && SystemClock.elapsedRealtime()>=retryTailAt;
         String host=preferTail?tail:base;
         JSONObject response;
-        try {response=postTo(cfg,"sync",args,host);}
+        try {response=postTo(cfg,args.optBoolean("dotOnly")?"dot":"sync",args,host);}
         catch(IOException first){
             if(!hasTail)throw first;
             host=preferTail?base:tail;
-            response=postTo(cfg,"sync",args,host);
+            response=postTo(cfg,args.optBoolean("dotOnly")?"dot":"sync",args,host);
             if(preferTail)retryTailAt=SystemClock.elapsedRealtime()+45000;
         }
         if(response.has("error"))return response;

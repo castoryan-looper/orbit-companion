@@ -1,3 +1,4 @@
+import {dotFeed} from './dot.mjs';
 import https from 'node:https';
 import http from 'node:http';
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
@@ -84,7 +85,7 @@ export function phoneServer(tasks,dir,pfx,tail=null){
     try{
       const viaTail=!!tail && req.socket.localAddress===tail.host;
       if(viaTail && req.socket.remoteAddress!==tail.peer)throw new Fault('设备未获授权',403);
-      if(req.headers.origin || req.method!=='POST' || !['/pair','/sync','/send','/dictate','/photo','/file','/history','/queue/run'].includes(req.url)) throw new Fault('请求无效',403);
+      if(req.headers.origin || req.method!=='POST' || !['/dot','/pair','/sync','/send','/dictate','/photo','/file','/history','/queue/run'].includes(req.url)) throw new Fault('请求无效',403);
       const auth=req.headers.authorization||'';
       if(req.url==='/pair'){
         if(device||Date.now()>deadline||!auth.startsWith('Bearer ')||!equal(auth.slice(7),token)) throw new Fault('配对码已失效，请在电脑刷新',401);
@@ -103,7 +104,9 @@ export function phoneServer(tasks,dir,pfx,tail=null){
       let data;
       try{data=JSON.parse(raw)}catch{throw new Fault('数据无效')}
       if(!data || typeof data!=='object'||!equal(hash(auth.slice(7)),device))throw new Fault('请求无效',403);
+      if(req.url==='/dot')return answer(200,tasks.dot(data.after));
       const result=await (req.url==='/sync'?tasks.snapshot(data,viaTail):req.url==='/dictate'?dictate(data.audio):req.url==='/file'?tasks.file(data):req.url==='/photo'?tasks.photo(data):req.url==='/history'?tasks.historyPage(data):req.url==='/queue/run'?tasks.runQueue(data):tasks.send(data));
+      if(req.url==='/sync' && data.dotAfter!=null)Object.assign(result,tasks.dot(data.dotAfter));
       if(req.url==='/sync' && tail)result.tailHost=tail.host;
       if(!equal(hash(auth.slice(7)),device))throw new Fault('已解除配对',401);
       answer(200,result);
@@ -228,7 +231,9 @@ async function main(){
   }
   const pfx=identity(dir);
   let lastSync=0,taskCount=0,lastRoute='',lastTailSync=0,listDigest='';
+  const dots=dotFeed(dir);
   const {server,security,vpn}=phoneServer({
+    dot:dots.read,
     async snapshot(args,viaTail){
       await ready();
       const incremental=args.incremental===1;
@@ -248,6 +253,8 @@ async function main(){
     async photo(args){await ready();return tasks.photo(args)},
     async send(args){await ready();return tasks.send(args)}
   },dir,pfx,tail);
+  dots.scan();
+  setInterval(()=>{if(security.paired)dots.scan()},5000).unref();
   tasks.dispatcher=new QueueDispatcher(tasks,{file:join(dir,'queue-journal.json'),scope:()=>pairing(dir),enabled:()=>security.paired});
   const dispatch=async()=>{if(!security.paired)return;try{await ready();await tasks.dispatcher.tick()}catch{}};
   setInterval(dispatch,5000).unref();
@@ -272,7 +279,7 @@ async function main(){
     }
     if(req.url===route+'/status'){
       res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});
-      res.end(JSON.stringify({paired:security.paired,lastSync,taskCount,lastRoute,lastTailSync,listDigest:taskCount?listDigest:'',allLocal:desktopScope(dir),
+      res.end(JSON.stringify({paired:security.paired,dotReady:dots.read().dotReady,lastSync,taskCount,lastRoute,lastTailSync,listDigest:taskCount?listDigest:'',allLocal:desktopScope(dir),
         tailscale:tail&&(ip===tail.host||vpn.listening)?tail.host:null}));return;
     }
     if(req.url===route+'/stop'){
